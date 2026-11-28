@@ -1177,7 +1177,7 @@ func (p *Parser) parseAtServerKVExpression() *ast.KVExpr {
 		}
 
 		pathText += p.curTok.Text
-		if p.peekTokenIs(token.SUB) && p.curTokenIs(token.IDENT) { //  parse abc-efg format
+		for p.peekTokenIs(token.SUB) && p.curTokenIs(token.IDENT) { //  parse abc-efg format
 			if !p.nextToken() {
 				return nil
 			}
@@ -1285,12 +1285,6 @@ func (p *Parser) parseAtServerKVExpression() *ast.KVExpr {
 					break
 				}
 			}
-
-			valueTok.Type = token.PATH
-			node := ast.NewTokenNode(valueTok)
-			node.SetLeadingCommentGroup(leadingCommentGroup)
-			expr.Value = node
-			return expr
 		}
 	}
 
@@ -1317,7 +1311,7 @@ func (p *Parser) parseAtServerKVExpression() *ast.KVExpr {
 			}
 
 			pathText += p.curTok.Text
-			if p.peekTokenIs(token.SUB) && p.curTokenIs(token.IDENT) { //  parse abc-efg format
+			for p.peekTokenIs(token.SUB) && p.curTokenIs(token.IDENT) { //  parse abc-efg format
 				if !p.nextToken() {
 					return nil
 				}
