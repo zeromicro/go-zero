@@ -28,9 +28,19 @@ func genFindOneByField(table Table, withCache, postgreSql bool) (*findOneCode, e
 	for _, key := range table.UniqueCacheKey {
 		in, paramJoinString, originalFieldString := convertJoin(key, postgreSql)
 
+		// Append the partial index predicate (WHERE clause) for PostgreSQL partial unique indexes.
+		// The predicate originates from pg_get_expr(C.INDPRED, C.INDRELID) on the PostgreSQL
+		// system catalog — it is schema metadata, not user input, so there is no SQL injection surface.
+		// It is wrapped in parentheses explicitly so that an OR inside the predicate can never
+		// bind looser than the column conditions, whatever pg_get_expr normalization looks like.
+		// e.g. "sku = $1 and ((status = 1) AND (deleted_at IS NULL))"
+		if key.Predicate != "" {
+			originalFieldString += " and (" + key.Predicate + ")"
+		}
+
 		output, err := t.Execute(map[string]any{
 			"upperStartCamelObject":     camelTableName,
-			"upperField":                key.FieldNameJoin.Camel().With("").Source(),
+			"upperField":                key.FieldNameJoin.Camel().With("").Source() + key.Suffix,
 			"in":                        in,
 			"withCache":                 withCache,
 			"cacheKey":                  key.KeyExpression,
@@ -57,11 +67,10 @@ func genFindOneByField(table Table, withCache, postgreSql bool) (*findOneCode, e
 	t = util.With("findOneByFieldMethod").Parse(text).AddFunc("hasField", hasField(table))
 	var listMethod []string
 	for _, key := range table.UniqueCacheKey {
-		var inJoin, paramJoin Join
+		var inJoin Join
 		for _, f := range key.Fields {
 			param := util.EscapeGolangKeyword(stringx.From(f.Name.ToCamel()).Untitle())
 			inJoin = append(inJoin, fmt.Sprintf("%s %s", param, f.DataType))
-			paramJoin = append(paramJoin, param)
 		}
 
 		var in string
@@ -70,7 +79,7 @@ func genFindOneByField(table Table, withCache, postgreSql bool) (*findOneCode, e
 		}
 		output, err := t.Execute(map[string]any{
 			"upperStartCamelObject": camelTableName,
-			"upperField":            key.FieldNameJoin.Camel().With("").Source(),
+			"upperField":            key.FieldNameJoin.Camel().With("").Source() + key.Suffix,
 			"in":                    in,
 			"data":                  table,
 		})
