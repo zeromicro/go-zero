@@ -187,6 +187,7 @@ func Test_genPublicModel(t *testing.T) {
 	require.NoError(t, err)
 
 	tables, err := parser.Parse(modelFilename, "", false)
+	require.NoError(t, err)
 	require.Equal(t, 1, len(tables))
 
 	code, err := g.genModelCustom(*tables[0], false)
@@ -211,64 +212,73 @@ func TestGenFindOneByFieldWithPartialIndex(t *testing.T) {
 		DataType: "string",
 		Comment:  "邮箱",
 	}
-	parsedTable := parser.Table{
-		Name: stringx.From("user"),
-		Db:   stringx.From("go_zero"),
-		PrimaryKey: parser.Primary{
-			Field: *primaryField,
-		},
-		UniqueIndex: map[string][]*parser.Field{
-			"idx_active_email": {emailField},
-		},
-		UniqueIndexPredicate: map[string]string{
-			"idx_active_email": "(status = 1) AND (deleted_at IS NULL)",
-		},
-		Fields: []*parser.Field{
-			primaryField,
-			emailField,
-		},
+	buildTable := func(uniqueIndex map[string][]*parser.Field, predicates map[string]string) Table {
+		parsedTable := parser.Table{
+			Name:                 stringx.From("user"),
+			Db:                   stringx.From("go_zero"),
+			PrimaryKey:           parser.Primary{Field: *primaryField},
+			UniqueIndex:          uniqueIndex,
+			UniqueIndexPredicate: predicates,
+			Fields:               []*parser.Field{primaryField, emailField},
+		}
+		primaryKey, uniqueKeys := genCacheKeys("cache", parsedTable)
+		return Table{
+			Table:                  parsedTable,
+			PrimaryCacheKey:        primaryKey,
+			UniqueCacheKey:         uniqueKeys,
+			ContainsUniqueCacheKey: len(uniqueKeys) > 0,
+		}
 	}
 
-	primaryKey, uniqueKeys := genCacheKeys("cache", parsedTable)
+	t.Run("single partial index", func(t *testing.T) {
+		table := buildTable(
+			map[string][]*parser.Field{"idx_active_email": {emailField}},
+			map[string]string{"idx_active_email": "(status = 1) AND (deleted_at IS NULL)"},
+		)
+		result, err := genFindOneByField(table, false, true)
+		assert.NoError(t, err)
 
-	table := Table{
-		Table:                  parsedTable,
-		PrimaryCacheKey:        primaryKey,
-		UniqueCacheKey:         uniqueKeys,
-		ContainsUniqueCacheKey: len(uniqueKeys) > 0,
-	}
+		// The predicate is wrapped in parentheses and appended to the WHERE clause.
+		assert.Contains(t, result.findOneMethod,
+			"where email = $1 and ((status = 1) AND (deleted_at IS NULL))")
+		// A lone partial index keeps the plain method name.
+		assert.Equal(t, 1, strings.Count(result.findOneMethod, "FindOneByEmail("))
+		assert.Equal(t, 1, strings.Count(result.findOneInterfaceMethod, "FindOneByEmail("))
+	})
 
-	result, err := genFindOneByField(table, false, true)
-	assert.NoError(t, err)
+	t.Run("non-partial index", func(t *testing.T) {
+		table := buildTable(
+			map[string][]*parser.Field{"email_unique": {emailField}},
+			map[string]string{},
+		)
+		result, err := genFindOneByField(table, false, true)
+		assert.NoError(t, err)
+		assert.Contains(t, result.findOneMethod, "where email = $1 limit 1")
+		assert.NotContains(t, result.findOneMethod, " and (")
+	})
 
-	assert.Contains(t, result.findOneMethod, "where email = $1 and (status = 1) AND (deleted_at IS NULL)")
-	assert.Contains(t, result.findOneMethod, "FindOneByEmail")
+	t.Run("two partial indexes on the same column", func(t *testing.T) {
+		table := buildTable(
+			map[string][]*parser.Field{"idx_active_email": {emailField}, "idx_deleted_email": {emailField}},
+			map[string]string{
+				"idx_active_email":  "(status = 1)",
+				"idx_deleted_email": "(deleted_at IS NULL)",
+			},
+		)
+		for _, withCache := range []bool{false, true} {
+			result, err := genFindOneByField(table, withCache, true)
+			assert.NoError(t, err)
 
-	// Verify non-partial indexes do NOT append predicate
-	parsedTable2 := parser.Table{
-		Name: stringx.From("user"),
-		Db:   stringx.From("go_zero"),
-		PrimaryKey: parser.Primary{
-			Field: *primaryField,
-		},
-		UniqueIndex: map[string][]*parser.Field{
-			"email_unique": {emailField},
-		},
-		UniqueIndexPredicate: map[string]string{},
-		Fields: []*parser.Field{
-			primaryField,
-			emailField,
-		},
-	}
-	_, uniqueKeys2 := genCacheKeys("cache", parsedTable2)
-	table2 := Table{
-		Table:                  parsedTable2,
-		PrimaryCacheKey:        primaryKey,
-		UniqueCacheKey:         uniqueKeys2,
-		ContainsUniqueCacheKey: len(uniqueKeys2) > 0,
-	}
-	result2, err := genFindOneByField(table2, false, true)
-	assert.NoError(t, err)
-	assert.Contains(t, result2.findOneMethod, "where email = $1")
-	assert.NotContains(t, result2.findOneMethod, " and (")
+			// Same column set → both the methods and the interface entries are
+			// disambiguated with the index name, otherwise the generated code would
+			// declare FindOneByEmail twice and fail to compile.
+			for _, code := range []string{result.findOneMethod, result.findOneInterfaceMethod} {
+				assert.Equal(t, 1, strings.Count(code, "FindOneByEmailIdxActiveEmail("), "withCache=%v", withCache)
+				assert.Equal(t, 1, strings.Count(code, "FindOneByEmailIdxDeletedEmail("), "withCache=%v", withCache)
+				assert.NotContains(t, code, "FindOneByEmail(", "withCache=%v", withCache)
+			}
+			assert.Contains(t, result.findOneMethod, "where email = $1 and ((status = 1))")
+			assert.Contains(t, result.findOneMethod, "where email = $1 and ((deleted_at IS NULL))")
+		}
+	})
 }

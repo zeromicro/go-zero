@@ -1,6 +1,7 @@
 package gen
 
 import (
+	"go/token"
 	"sort"
 	"testing"
 
@@ -205,8 +206,8 @@ func TestGenCacheKeys(t *testing.T) {
 			},
 		})
 
-		// Same column, different predicates → different cache key variable names,
-		// disambiguated by the CamelCase index name suffix.
+		// Same column set → different cache key variable names, disambiguated by the
+		// CamelCase index name suffix.
 		// Both Go variable names and Redis key prefix values must differ.
 		assert.Equal(t, 2, len(uniqueKeys))
 		assert.NotEqual(t, uniqueKeys[0].VarLeft, uniqueKeys[1].VarLeft,
@@ -252,6 +253,77 @@ func TestGenCacheKeys(t *testing.T) {
 		assert.Equal(t, "cacheGoZeroUserEmailPrefix", uniqueKeys[0].VarLeft)
 		assert.Equal(t, "goZeroUserEmailKey", uniqueKeys[0].KeyLeft)
 	})
+	t.Run("single partial index keeps plain cache key names", func(t *testing.T) {
+		emailField := &parser.Field{
+			Name:       stringx.From("email"),
+			DataType:   "string",
+			Comment:    "邮箱",
+			SeqInIndex: 1,
+		}
+		_, uniqueKeys := genCacheKeys("cache", parser.Table{
+			Name: stringx.From("user"),
+			Db:   stringx.From("go_zero"),
+			PrimaryKey: parser.Primary{
+				Field:         *primaryField,
+				AutoIncrement: true,
+			},
+			UniqueIndex: map[string][]*parser.Field{
+				"idx_active_email": {emailField},
+			},
+			UniqueIndexPredicate: map[string]string{
+				"idx_active_email": "(status = 1)",
+			},
+			Fields: []*parser.Field{
+				primaryField,
+				emailField,
+			},
+		})
+
+		// The index-name suffix is reserved for colliding column sets, so a lone
+		// partial index yields the same identifiers as a regular unique index.
+		assert.Equal(t, 1, len(uniqueKeys))
+		assert.Equal(t, "cacheGoZeroUserEmailPrefix", uniqueKeys[0].VarLeft)
+		assert.Equal(t, "goZeroUserEmailKey", uniqueKeys[0].KeyLeft)
+		assert.Equal(t, `"cache:goZero:user:email:"`, uniqueKeys[0].VarRight)
+		assert.Empty(t, uniqueKeys[0].Suffix)
+		assert.Equal(t, "(status = 1)", uniqueKeys[0].Predicate)
+	})
+	t.Run("colliding indexes with special characters in their names", func(t *testing.T) {
+		emailField := &parser.Field{
+			Name:       stringx.From("email"),
+			DataType:   "string",
+			Comment:    "邮箱",
+			SeqInIndex: 1,
+		}
+		_, uniqueKeys := genCacheKeys("cache", parser.Table{
+			Name: stringx.From("user"),
+			Db:   stringx.From("go_zero"),
+			PrimaryKey: parser.Primary{
+				Field:         *primaryField,
+				AutoIncrement: true,
+			},
+			UniqueIndex: map[string][]*parser.Field{
+				"idx-active.email":  {emailField},
+				"idx_deleted_email": {emailField},
+			},
+			UniqueIndexPredicate: map[string]string{},
+			Fields: []*parser.Field{
+				primaryField,
+				emailField,
+			},
+		})
+
+		// Quoted PostgreSQL identifiers may contain any character, and colliding
+		// indexes without predicates need disambiguation just like partial ones;
+		// the suffix must still be a valid Go identifier fragment.
+		assert.Equal(t, 2, len(uniqueKeys))
+		assert.ElementsMatch(t, []string{"IdxActiveEmail", "IdxDeletedEmail"},
+			[]string{uniqueKeys[0].Suffix, uniqueKeys[1].Suffix})
+		for _, key := range uniqueKeys {
+			assert.True(t, token.IsIdentifier(key.VarLeft), key.VarLeft)
+			assert.True(t, token.IsIdentifier(key.KeyLeft), key.KeyLeft)
+		}
+	})
 }
 
 func cacheKeyEqual(k1, k2 Key) bool {
@@ -278,5 +350,6 @@ func cacheKeyEqual(k1, k2 Key) bool {
 		k1.DataKeyRight == k2.DataKeyRight &&
 		k1.DataKeyExpression == k2.DataKeyExpression &&
 		k1.KeyExpression == k2.KeyExpression &&
-		k1.Predicate == k2.Predicate
+		k1.Predicate == k2.Predicate &&
+		k1.Suffix == k2.Suffix
 }
