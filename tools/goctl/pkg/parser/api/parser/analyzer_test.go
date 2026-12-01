@@ -109,6 +109,37 @@ func Test_Parse(t *testing.T) {
 	)
 }
 
+func TestParsePrefixWithMultipleHyphens(t *testing.T) {
+	const api = `syntax = "v1"
+
+@server (
+	prefix: %s
+)
+service demo-api {
+	@handler PingHandler
+	get /ping
+}
+`
+	for _, prefix := range []string{
+		"/second-certification-audit",
+		"/agent/second-certification-audit",
+		"agent/second-certification-audit",
+		"second-certification-audit/agent",
+	} {
+		t.Run(prefix, func(t *testing.T) {
+			apiSpec, err := Parse("demo.api", fmt.Sprintf(api, prefix))
+			if !assert.NoError(t, err) {
+				return
+			}
+
+			routes := apiSpec.Service.JoinPrefix().Routes()
+			if assert.Len(t, routes, 1) {
+				assert.Equal(t, "/"+strings.TrimPrefix(prefix, "/")+"/ping", routes[0].Path)
+			}
+		})
+	}
+}
+
 func TestParse_importedGroupOrderIsStable(t *testing.T) {
 	dir := t.TempDir()
 	for i, prefix := range []string{"/s1", "/s2", "/s3", "/s4"} {
