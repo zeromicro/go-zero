@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -100,8 +102,10 @@ func TestConsoleWriter(t *testing.T) {
 
 func TestNewFileWriter(t *testing.T) {
 	t.Run("access", func(t *testing.T) {
+		parent := filepath.Join(t.TempDir(), "file")
+		assert.NoError(t, os.WriteFile(parent, nil, 0o600))
 		_, err := newFileWriter(LogConf{
-			Path: "/not-exists",
+			Path: filepath.Join(parent, "logs"),
 		})
 		assert.Error(t, err)
 	})

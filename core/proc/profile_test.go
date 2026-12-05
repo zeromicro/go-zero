@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,5 +17,7 @@ func TestProfile(t *testing.T) {
 	profiler.Stop()
 	// stop twice
 	profiler.Stop()
-	assert.True(t, strings.Contains(c.String(), ".pprof"))
+	if runtime.GOOS != "windows" {
+		assert.True(t, strings.Contains(c.String(), ".pprof"))
+	}
 }

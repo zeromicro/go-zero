@@ -98,6 +98,9 @@ jobs:
       - name: Test
         run: |
           go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cd tools/goctl && go build -v goctl.go

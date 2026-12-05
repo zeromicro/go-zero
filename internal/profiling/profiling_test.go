@@ -1,6 +1,7 @@
 package profiling
 
 import (
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestStart(t *testing.T) {
 			ServerAddr:        "localhost:4040",
 			CheckInterval:     time.Millisecond,
 			ProfilingDuration: time.Millisecond * 10,
-			CpuThreshold:      900,
+			CpuThreshold:      math.MaxInt64,
 		}
 		var done = make(chan struct{})
 		go startPyroscope(c, done)

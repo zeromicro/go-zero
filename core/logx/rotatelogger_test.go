@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"sync/atomic"
 	"syscall"
@@ -80,7 +79,7 @@ func TestDailyRotateRuleOutdatedFiles(t *testing.T) {
 			_ = os.Remove(f2.Name())
 		})
 		rule := DailyRotateRule{
-			filename: path.Join(os.TempDir(), "go-zero-test-"),
+			filename: filepath.ToSlash(filepath.Join(os.TempDir(), "go-zero-test-")),
 			days:     1,
 		}
 		assert.NotEmpty(t, rule.OutdatedFiles())
@@ -151,7 +150,7 @@ func TestSizeLimitRotateRuleOutdatedFiles(t *testing.T) {
 		})
 		rule := SizeLimitRotateRule{
 			DailyRotateRule: DailyRotateRule{
-				filename: path.Join(os.TempDir(), "go-zero-test-"),
+				filename: filepath.Join(os.TempDir(), "go-zero-test-"),
 				days:     1,
 			},
 			maxBackups: 3,
@@ -168,6 +167,9 @@ func TestSizeLimitRotateRuleOutdatedFiles(t *testing.T) {
 		boundary1 := time.Now().Add(time.Hour * time.Duration(hoursPerDay) * 2).Format(time.DateOnly)
 		f3, err := os.CreateTemp(os.TempDir(), "go-zero-test-"+boundary1)
 		assert.NoError(t, err)
+		_ = f1.Close()
+		_ = f2.Close()
+		_ = f3.Close()
 		t.Cleanup(func() {
 			_ = f1.Close()
 			_ = os.Remove(f1.Name())
@@ -178,7 +180,7 @@ func TestSizeLimitRotateRuleOutdatedFiles(t *testing.T) {
 		})
 		rule := SizeLimitRotateRule{
 			DailyRotateRule: DailyRotateRule{
-				filename: path.Join(os.TempDir(), "go-zero-test-"),
+				filename: filepath.Join(os.TempDir(), "go-zero-test-"),
 				days:     1,
 			},
 		}
@@ -280,9 +282,8 @@ func TestRotateLoggerMayCompressFileTrue(t *testing.T) {
 	assert.Nil(t, err)
 	logger, err := NewLogger(filename, new(DailyRotateRule), true)
 	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-	}
+	assert.NoError(t, logger.Close())
+	defer os.Remove(filename + ".gz")
 	logger.maybeCompressFile(filename)
 	_, err = os.Stat(filename)
 	assert.NotNil(t, err)
@@ -293,12 +294,11 @@ func TestRotateLoggerRotate(t *testing.T) {
 	assert.Nil(t, err)
 	logger, err := NewLogger(filename, new(DailyRotateRule), true)
 	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer func() {
-			os.Remove(logger.getBackupFilename())
-			os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-		}()
-	}
+	backup := filename + ".backup"
+	logger.backup = backup
+	defer os.Remove(filename)
+	defer os.Remove(backup)
+	defer os.Remove(backup + ".gz")
 	err = logger.rotate()
 	switch v := err.(type) {
 	case *os.LinkError:
@@ -310,6 +310,13 @@ func TestRotateLoggerRotate(t *testing.T) {
 		assert.Equal(t, "remove", v.Op)
 	default:
 		assert.Nil(t, err)
+	}
+	if err == nil {
+		assert.Eventually(t, func() bool {
+			_, err := os.Stat(backup)
+			return os.IsNotExist(err)
+		}, time.Second, time.Millisecond)
+		assert.NoError(t, logger.Close())
 	}
 }
 
@@ -383,9 +390,8 @@ func TestRotateLoggerWithSizeLimitRotateRuleMayCompressFileTrue(t *testing.T) {
 	assert.Nil(t, err)
 	logger, err := NewLogger(filename, new(SizeLimitRotateRule), true)
 	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-	}
+	assert.NoError(t, logger.Close())
+	defer os.Remove(filename + ".gz")
 	logger.maybeCompressFile(filename)
 	_, err = os.Stat(filename)
 	assert.NotNil(t, err)
@@ -409,12 +415,11 @@ func TestRotateLoggerWithSizeLimitRotateRuleRotate(t *testing.T) {
 	assert.Nil(t, err)
 	logger, err := NewLogger(filename, new(SizeLimitRotateRule), true)
 	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer func() {
-			os.Remove(logger.getBackupFilename())
-			os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-		}()
-	}
+	backup := filename + ".backup"
+	logger.backup = backup
+	defer os.Remove(filename)
+	defer os.Remove(backup)
+	defer os.Remove(backup + ".gz")
 	err = logger.rotate()
 	switch v := err.(type) {
 	case *os.LinkError:
@@ -426,6 +431,13 @@ func TestRotateLoggerWithSizeLimitRotateRuleRotate(t *testing.T) {
 		assert.Equal(t, "remove", v.Op)
 	default:
 		assert.Nil(t, err)
+	}
+	if err == nil {
+		assert.Eventually(t, func() bool {
+			_, err := os.Stat(backup)
+			return os.IsNotExist(err)
+		}, time.Second, time.Millisecond)
+		assert.NoError(t, logger.Close())
 	}
 }
 

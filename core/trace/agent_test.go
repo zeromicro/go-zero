@@ -3,6 +3,7 @@ package trace
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -121,7 +122,7 @@ func TestCreateExporter_ValidExporters(t *testing.T) {
 			name: "valid file exporter",
 			config: Config{
 				Name:     "file-test",
-				Endpoint: "/tmp/trace-test.log",
+				Endpoint: filepath.Join(t.TempDir(), "trace-test.log"),
 				Batcher:  kindFile,
 			},
 			wantErr: false,
@@ -280,7 +281,7 @@ func TestStartAgent_WithEndpoint(t *testing.T) {
 			name: "valid endpoint with file exporter",
 			config: Config{
 				Name:     "test-with-endpoint",
-				Endpoint: "/tmp/test-trace.log",
+				Endpoint: filepath.Join(t.TempDir(), "test-trace.log"),
 				Batcher:  kindFile,
 				Sampler:  1.0,
 			},
