@@ -103,13 +103,13 @@ func (s *mcpServerImpl) setupSSETransport() {
 	s.registerRoutes(s.wrapRequestMetadata(handler), s.conf.Mcp.SseEndpoint)
 }
 
-// setupStreamableTransport configures the server to use Streamable HTTP transport (2025-03-26 spec)
+// setupStreamableTransport configures the server to use stateless Streamable HTTP transport.
 func (s *mcpServerImpl) setupStreamableTransport() {
 	// Create Streamable HTTP handler
 	handler := sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
 		logx.Infof("New streamable connection from %s", r.RemoteAddr)
 		return s.mcpServer
-	}, nil)
+	}, &sdkmcp.StreamableHTTPOptions{Stateless: true})
 
 	s.registerRoutes(s.wrapRequestMetadata(handler), s.conf.Mcp.MessageEndpoint)
 }
