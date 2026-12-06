@@ -11,9 +11,21 @@ spec:
       template:
         spec:{{if .ServiceAccount}}
           serviceAccountName: {{.ServiceAccount}}{{end}}
-	      {{end}}containers:
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
           - name: {{.Name}}
             image: # todo image url
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
             resources:
               requests:
                 cpu: {{.RequestCpu}}m
@@ -26,12 +38,15 @@ spec:
             - -f
             - ./{{.Name}}.yaml
             volumeMounts:
-            - name: timezone
-              mountPath: /etc/localtime
+            - name: logs
+              mountPath: /app/logs
+            - name: tmp
+              mountPath: /tmp
           imagePullSecrets:
           - name: # registry secret, if no, remove this
           restartPolicy: OnFailure
           volumes:
-          - name: timezone
-            hostPath:
-              path: /usr/share/zoneinfo/Asia/Shanghai
+          - name: logs
+            emptyDir: {}
+          - name: tmp
+            emptyDir: {}

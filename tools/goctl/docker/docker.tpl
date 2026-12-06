@@ -15,7 +15,7 @@ ADD go.sum .
 RUN go mod download
 COPY . .
 
-RUN go build -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
+RUN go build -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}{{if ne .ExeFile "logs"}} && mkdir /app/logs{{end}}
 
 
 FROM {{.BaseImage}}
@@ -27,10 +27,14 @@ ENV TZ {{.Timezone}}
 {{end}}
 WORKDIR /app
 COPY --from=builder /app/{{.ExeFile}} /app/{{.ExeFile}}
+{{if ne .ExeFile "logs" -}}
+COPY --from=builder --chown=65532:65532 /app/logs /app/logs
+{{end -}}
 {{if .Argument -}}
 COPY {{.GoRelPath}}/etc /app/etc
 {{- end}}
 {{if .HasPort}}
 EXPOSE {{.Port}}
 {{end}}
+USER 65532:65532
 CMD ["./{{.ExeFile}}"{{.Argument}}]

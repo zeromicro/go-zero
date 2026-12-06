@@ -17,9 +17,21 @@ spec:
         app: {{.Name}}
     spec:{{if .ServiceAccount}}
       serviceAccountName: {{.ServiceAccount}}{{end}}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: {{.Name}}
         image: {{.Image}}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
         {{if .ImagePullPolicy}}imagePullPolicy: {{.ImagePullPolicy}}
         {{end}}ports:
         - containerPort: {{.Port}}
@@ -41,14 +53,17 @@ spec:
             cpu: {{.LimitCpu}}m
             memory: {{.LimitMem}}Mi
         volumeMounts:
-        - name: timezone
-          mountPath: /etc/localtime
+        - name: logs
+          mountPath: /app/logs
+        - name: tmp
+          mountPath: /tmp
       {{if .Secret}}imagePullSecrets:
       - name: {{.Secret}}
       {{end}}volumes:
-        - name: timezone
-          hostPath:
-            path: /usr/share/zoneinfo/Asia/Shanghai
+      - name: logs
+        emptyDir: {}
+      - name: tmp
+        emptyDir: {}
 
 ---
 
@@ -94,7 +109,7 @@ spec:
 
 ---
 
-apiVersion: autoscaling/v2beta2
+apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: {{.Name}}-hpa-m
