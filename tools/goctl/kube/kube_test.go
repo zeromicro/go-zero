@@ -77,3 +77,52 @@ func TestWorkloadTemplateSecurityContext(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentTemplateLowPorts(t *testing.T) {
+	tmpl, err := template.New("deployment").Parse(deploymentTemplate)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name       string
+		port       int
+		targetPort int
+		threshold  string
+	}{
+		{"low container port", 80, 8080, "80"},
+		{"low target port", 8080, 443, "443"},
+		{"two low ports", 443, 80, "80"},
+		{"unprivileged ports", 1024, 8080, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var out bytes.Buffer
+			require.NoError(t, tmpl.Execute(&out, Deployment{
+				Name: "service", Namespace: "default", Image: "example/service",
+				Port: test.port, TargetPort: test.targetPort,
+			}))
+
+			var deployment struct {
+				Spec struct {
+					Template struct {
+						Spec struct {
+							SecurityContext struct {
+								Sysctls []map[string]string
+							} `yaml:"securityContext"`
+						}
+					}
+				}
+			}
+			require.NoError(t, yaml.NewDecoder(&out).Decode(&deployment))
+			sysctls := deployment.Spec.Template.Spec.SecurityContext.Sysctls
+			if test.threshold == "" {
+				require.Empty(t, sysctls)
+				return
+			}
+
+			require.Equal(t, []map[string]string{{
+				"name":  "net.ipv4.ip_unprivileged_port_start",
+				"value": test.threshold,
+			}}, sysctls)
+		})
+	}
+}

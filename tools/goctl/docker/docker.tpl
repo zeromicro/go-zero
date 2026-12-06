@@ -28,7 +28,7 @@ ENV TZ {{.Timezone}}
 WORKDIR /app
 COPY --from=builder /app/{{.ExeFile}} /app/{{.ExeFile}}
 {{if .Argument -}}
-COPY {{.GoRelPath}}/etc /app/etc
+COPY --chown=10001:10001 {{.GoRelPath}}/etc /app/etc
 {{- end}}
 {{if .HasPort}}
 EXPOSE {{.Port}}

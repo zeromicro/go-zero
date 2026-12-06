@@ -26,6 +26,16 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+        {{- $lowestPort := .Port}}
+        {{- if and (gt .TargetPort 0) (lt .TargetPort $lowestPort)}}
+        {{- $lowestPort = .TargetPort}}
+        {{- end}}
+        {{- if and (gt $lowestPort 0) (lt $lowestPort 1024)}}
+        # Allow the configured low port without adding Linux capabilities.
+        sysctls:
+        - name: net.ipv4.ip_unprivileged_port_start
+          value: "{{$lowestPort}}"
+        {{- end}}
       containers:
       - name: {{.Name}}
         image: {{.Image}}
