@@ -164,17 +164,55 @@ func TestTimingWheel_MoveTimer(t *testing.T) {
 
 func TestTimingWheel_MoveTimerSoon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run := syncx.NewAtomicBool()
-		tw, _ := NewTimingWheel(testStep, 3, func(k, v any) {
-			assert.True(t, run.CompareAndSwap(false, true))
+		ticker := timex.NewFakeTicker()
+		var runs int
+		tw, err := NewTimingWheelWithTicker(testStep, 8, func(k, v any) {
+			runs++
 			assert.Equal(t, "any", k)
-			assert.Equal(t, 3, v.(int))
-		})
+			assert.Equal(t, 3, v)
+		}, ticker)
+		require.NoError(t, err)
 		defer tw.Stop()
-		tw.SetTimer("any", 3, testStep*4)
-		tw.MoveTimer("any", testStep>>1)
+
+		// Place the original deadline in the slot just scanned.
+		ticker.Tick()
 		synctest.Wait()
-		assert.True(t, run.True())
+		require.NoError(t, tw.SetTimer("any", 3, 8*testStep))
+		require.NoError(t, tw.MoveTimer("any", testStep/2))
+		synctest.Wait()
+		require.Zero(t, runs)
+
+		ticker.Tick()
+		synctest.Wait()
+		require.Equal(t, 1, runs)
+
+		// Passing the original deadline must not trigger a second callback.
+		for range 8 {
+			ticker.Tick()
+		}
+		synctest.Wait()
+		require.Equal(t, 1, runs)
+	})
+}
+
+// Exercise concurrent entry reads and writes under the race detector (#5922).
+func TestTimingWheel_MoveTimerSoonRace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var values []any
+		tw, err := NewTimingWheel(testStep, 8, func(k, v any) {
+			values = append(values, v)
+		})
+		require.NoError(t, err)
+		defer tw.Stop()
+
+		for i := range 200 {
+			tw.SetTimer("job", i, 5*testStep)
+			tw.MoveTimer("job", testStep/2)
+			tw.SetTimer("job", -i, 5*testStep)
+		}
+		time.Sleep(5 * testStep)
+		synctest.Wait()
+		require.Equal(t, []any{-199}, values)
 	})
 }
 
