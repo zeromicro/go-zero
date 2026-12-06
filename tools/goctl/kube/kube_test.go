@@ -37,7 +37,7 @@ func TestWorkloadTemplateSecurityContext(t *testing.T) {
 					},
 					SuccessfulJobsHistoryLimit: 1,
 					Schedule:                   "0 0 * * *",
-					ServiceName:                "service",
+					ServiceName:                "logs",
 				})
 				require.NoError(t, err)
 
@@ -68,11 +68,9 @@ func TestWorkloadTemplateSecurityContext(t *testing.T) {
 					"capabilities": map[any]any{"drop": []any{"ALL"}},
 				}, container["securityContext"])
 				require.Equal(t, []any{
-					map[any]any{"name": "logs", "mountPath": "/app/logs"},
 					map[any]any{"name": "tmp", "mountPath": "/tmp"},
 				}, container["volumeMounts"])
 				require.Equal(t, []any{
-					map[any]any{"name": "logs", "emptyDir": map[any]any{}},
 					map[any]any{"name": "tmp", "emptyDir": map[any]any{}},
 				}, pod["volumes"])
 			}

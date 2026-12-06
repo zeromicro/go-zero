@@ -54,16 +54,13 @@ spec:
           limits:
             cpu: {{.LimitCpu}}m
             memory: {{.LimitMem}}Mi
+        # For file logging, mount a writable volume outside /app and set Log.Path to its mount path.
         volumeMounts:
-        - name: logs
-          mountPath: /app/logs
         - name: tmp
           mountPath: /tmp
       {{if .Secret}}imagePullSecrets:
       - name: {{.Secret}}
       {{end}}volumes:
-      - name: logs
-        emptyDir: {}
       - name: tmp
         emptyDir: {}
 

@@ -39,16 +39,13 @@ spec:
             - ./{{.ServiceName}}
             - -f
             - ./{{.Name}}.yaml
+            # For file logging, mount a writable volume outside /app and set Log.Path to its mount path.
             volumeMounts:
-            - name: logs
-              mountPath: /app/logs
             - name: tmp
               mountPath: /tmp
           imagePullSecrets:
           - name: # registry secret, if no, remove this
           restartPolicy: OnFailure
           volumes:
-          - name: logs
-            emptyDir: {}
           - name: tmp
             emptyDir: {}
