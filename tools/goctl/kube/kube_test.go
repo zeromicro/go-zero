@@ -54,7 +54,7 @@ func TestWorkloadTemplateSecurityContext(t *testing.T) {
 					require.Equal(t, account, pod["serviceAccountName"])
 				}
 				require.Equal(t, map[any]any{
-					"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
+					"runAsNonRoot": true, "runAsUser": 10001, "runAsGroup": 10001, "fsGroup": 10001,
 					"seccompProfile": map[any]any{"type": "RuntimeDefault"},
 				}, pod["securityContext"])
 

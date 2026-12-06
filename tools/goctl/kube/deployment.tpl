@@ -20,10 +20,10 @@ spec:
       securityContext:
         runAsNonRoot: true
         # Match the non-root UID and GID in the generated Dockerfile.
-        runAsUser: 65532
-        runAsGroup: 65532
+        runAsUser: 10001
+        runAsGroup: 10001
         # Give this group access to writable volumes such as emptyDir.
-        fsGroup: 65532
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
