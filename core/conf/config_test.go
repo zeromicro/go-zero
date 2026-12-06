@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/fs"
 	"github.com/zeromicro/go-zero/core/hash"
 )
@@ -153,7 +154,7 @@ func TestConfigJson5Env(t *testing.T) {
 	a: "foo",
 	b: 1,
 	c: "${FOO}",
-	d: "abcd!@#$a12 3",
+	d: "abcd!@#$$a12 3",
 }`
 	t.Setenv("FOO", "2")
 
@@ -170,7 +171,7 @@ func TestConfigJson5Env(t *testing.T) {
 	assert.Equal(t, "foo", val.A)
 	assert.Equal(t, 1, val.B)
 	assert.Equal(t, "2", val.C)
-	assert.Equal(t, "abcd!@# 3", val.D)
+	assert.Equal(t, "abcd!@#$a12 3", val.D)
 }
 
 func TestLoadFromJson5Bytes(t *testing.T) {
@@ -385,7 +386,7 @@ func TestConfigJsonEnv(t *testing.T) {
 	"a": "foo",
 	"b": 1,
 	"c": "${FOO}",
-	"d": "abcd!@#$a12 3"
+	"d": "abcd!@#$$a12 3"
 }`
 	t.Setenv("FOO", "2")
 	for _, test := range tests {
@@ -404,9 +405,67 @@ func TestConfigJsonEnv(t *testing.T) {
 			assert.Equal(t, "foo", val.A)
 			assert.Equal(t, 1, val.B)
 			assert.Equal(t, "2", val.C)
-			assert.Equal(t, "abcd!@# 3", val.D)
+			assert.Equal(t, "abcd!@#$a12 3", val.D)
 		})
 	}
+}
+
+func TestLoadWithUnsetEnv(t *testing.T) {
+	const name = "GO_ZERO_CONF_TEST_UNSET"
+	t.Setenv(name, "")
+	require.NoError(t, os.Unsetenv(name))
+
+	file, err := createTempFile(t, ".yaml", "password: prefix-$"+name)
+	require.NoError(t, err)
+
+	var cfg struct{ Password string }
+	require.ErrorContains(t, Load(file, &cfg, UseEnv()), name)
+	require.Empty(t, cfg.Password)
+	require.NoError(t, Load(file, &cfg))
+	require.Equal(t, "prefix-$"+name, cfg.Password)
+}
+
+func TestLoadRejectsAmbiguousConfigKeys(t *testing.T) {
+	type auth struct {
+		Token string
+	}
+	type config struct {
+		Auth     *auth                      `json:",optional"`
+		Services []auth                     `json:",optional"`
+		Accounts map[string]map[string]auth `json:",optional"`
+	}
+
+	tests := []struct {
+		name  string
+		input string
+		err   string
+	}{
+		{"root", `{"Auth":null,"AUTH":null}`, `ambiguous config keys "AUTH" and "Auth" both map to field "auth"`},
+		{"nested", `{"Auth":{"Token":"one","token":"two"}}`, `config key "Auth": ambiguous config keys "Token" and "token"`},
+		{"slice", `{"Services":[{"Token":"one","token":"two"}]}`, `config key "Services": element 0: ambiguous config keys "Token" and "token"`},
+		{"map", `{"Accounts":{"Primary":{"Token":{"Token":"one","token":"two"}}}}`, `config key "Token": ambiguous config keys "Token" and "token"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var cfg config
+			require.ErrorContains(t, LoadFromJsonBytes([]byte(test.input), &cfg), test.err)
+			require.Equal(t, config{}, cfg)
+		})
+	}
+
+	var cfg config
+	require.NoError(t, LoadFromYamlBytes([]byte(`
+Accounts:
+  Primary:
+    Token:
+      TOKEN: one
+    token:
+      token: two
+Ignored:
+  Auth: one
+  auth: two
+`), &cfg))
+	require.Equal(t, map[string]auth{"Token": {Token: "one"}, "token": {Token: "two"}}, cfg.Accounts["Primary"])
 }
 
 func TestToCamelCase(t *testing.T) {
