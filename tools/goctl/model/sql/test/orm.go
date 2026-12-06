@@ -19,7 +19,7 @@ var (
 	ErrNotReadableValue = errors.New("value not addressable or interfaceable")
 	// ErrNotSettable defines an error for the variable is not settable
 	ErrNotSettable = errors.New("passed in variable is not settable")
-	// ErrUnsupportedValueType deinfes an error for unsupported unmarshal type
+	// ErrUnsupportedValueType defines an error for unsupported unmarshal type
 	ErrUnsupportedValueType = errors.New("unsupported unmarshal type")
 )
 
