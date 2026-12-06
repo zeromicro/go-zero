@@ -28,6 +28,25 @@ func TestCacheSet(t *testing.T) {
 	assert.Equal(t, "second element", value)
 }
 
+func TestCacheSetWithExpireSoon(t *testing.T) {
+	cache, err := NewCache(time.Minute, WithName("any"))
+	assert.Nil(t, err)
+
+	cache.Set("key", "old")
+	// a sub-second expiry used to delete an existing key at once, see #5922
+	cache.SetWithExpire("key", "new", 500*time.Millisecond)
+
+	time.Sleep(20 * time.Millisecond)
+	value, ok := cache.Get("key")
+	assert.True(t, ok)
+	assert.Equal(t, "new", value)
+
+	// the value is kept for about one wheel interval, then expires once
+	time.Sleep(1300 * time.Millisecond)
+	_, ok = cache.Get("key")
+	assert.False(t, ok)
+}
+
 func TestCacheDel(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)

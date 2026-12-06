@@ -210,10 +210,10 @@ func (tw *TimingWheel) moveTask(task baseEntry) {
 
 	timer := val.(*positionEntry)
 	if task.delay < tw.interval {
-		threading.GoSafe(func() {
-			tw.execute(timer.item.key, timer.item.value)
-		})
-		return
+		// Round the delay up to one interval, like setTask does,
+		// so the task runs once on the next tick instead of
+		// running immediately and again at its original deadline.
+		task.delay = tw.interval
 	}
 
 	pos, circle := tw.getPositionAndCircle(task.delay)
