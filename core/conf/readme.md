@@ -56,9 +56,9 @@ var config RestfulConf
 conf.MustLoad(configFile, &config, conf.UseEnv())
 ```
 
-With `conf.UseEnv()`, `$NAME` and `${NAME}` expand before parsing. Loading fails
-if a variable referenced by the configuration is unset. Unset references in
-comments are ignored. Use `$$` to include a literal dollar. For
+With `conf.UseEnv()`, `$NAME` and `${NAME}` expand before parsing. References in
+comments are left untouched. Loading fails if an expanded variable is unset.
+Use `$$` to include a literal dollar. For
 field-level environment overrides, use the `env=NAME` tag without
 `conf.UseEnv()` so that literal values elsewhere in the file are preserved.
 

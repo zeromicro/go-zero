@@ -1934,3 +1934,44 @@ func TestLoadIgnoresEmbeddedFieldKeys(t *testing.T) {
 	require.Empty(t, cfg.Ignored.Auth)
 	require.Equal(t, "service", cfg.Name)
 }
+
+func TestLoadRejectsUnsetEnvInNumber(t *testing.T) {
+	const variable = "GO_ZERO_CONF_TEST_NUMBER_SUFFIX"
+	t.Setenv(variable, "")
+	require.NoError(t, os.Unsetenv(variable))
+
+	file, err := createTempFile(t, ".json5", `{"port":0e0${`+variable+`}}`)
+	require.NoError(t, err)
+	var cfg struct{ Port int }
+	require.ErrorContains(t, Load(file, &cfg, UseEnv()), variable)
+}
+
+func TestLoadDottedPathIgnoresUnusedFlatKeys(t *testing.T) {
+	var cfg struct {
+		Value string `json:"section.value"`
+	}
+	require.NoError(t, LoadFromJsonBytes([]byte(
+		`{"section":{"value":"ok"},"section.value":"unused","SECTION.VALUE":"unused"}`), &cfg))
+	require.Equal(t, "ok", cfg.Value)
+}
+
+func TestLoadDottedPathMergesStructFields(t *testing.T) {
+	var cfg struct {
+		Section struct {
+			Auth struct {
+				Token string
+			}
+		}
+		Alias struct {
+			Password string
+		} `json:"section.auth"`
+	}
+	require.NoError(t, LoadFromJsonBytes(
+		[]byte(`{"Section":{"Auth":{"TOKEN":"token","PASSWORD":"password"}}}`), &cfg))
+	require.Equal(t, "token", cfg.Section.Auth.Token)
+	require.Equal(t, "password", cfg.Alias.Password)
+
+	require.ErrorContains(t, LoadFromJsonBytes(
+		[]byte(`{"section":{"auth":{"token":"token","Password":"one","password":"two"}}}`),
+		&cfg), `ambiguous config keys "Password" and "password"`)
+}
