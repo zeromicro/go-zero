@@ -6,6 +6,8 @@ jobs:
   releases-matrix:
     name: Release goctl binary
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     strategy:
       matrix:
         # build and publish in parallel: linux/386, linux/amd64, linux/arm64,
@@ -16,8 +18,8 @@ jobs:
           - goarch: "386"
             goos: darwin
     steps:
-      - uses: actions/checkout@v7
-      - uses: zeromicro/go-zero-release-action@master
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: zeromicro/go-zero-release-action@4c421b03bfdc49802eff27fa95e067aa3a22034e # master
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           goos: ${{ matrix.goos }}
