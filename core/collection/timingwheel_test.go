@@ -177,8 +177,31 @@ func TestTimingWheel_MoveTimerSoon(t *testing.T) {
 	defer tw.Stop()
 	tw.SetTimer("any", 3, testStep*4)
 	tw.MoveTimer("any", testStep>>1)
+	// a delay below the interval runs on the next tick, like SetTimer does
+	ticker.Tick()
 	assert.Nil(t, ticker.Wait(waitTime))
 	assert.True(t, run.True())
+	// tick past the original deadline, the task must not run again
+	for i := 0; i < 5; i++ {
+		ticker.Tick()
+	}
+	time.Sleep(50 * time.Millisecond)
+	assert.True(t, run.True())
+}
+
+// TestTimingWheel_MoveTimerSoonRace is a regression test for #5922:
+// MoveTimer with a delay below the interval used to execute the task
+// from another goroutine while the wheel goroutine wrote the entry,
+// which the race detector reported.
+func TestTimingWheel_MoveTimerSoonRace(t *testing.T) {
+	tw, _ := NewTimingWheel(10*time.Millisecond, 8, func(k, v any) {})
+	defer tw.Stop()
+	for i := 0; i < 200; i++ {
+		tw.SetTimer("job", i, 50*time.Millisecond)
+		tw.MoveTimer("job", time.Millisecond)
+		tw.SetTimer("job", -i, 50*time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
 }
 
 func TestTimingWheel_MoveTimerEarlier(t *testing.T) {
