@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/jsonx"
@@ -20,12 +21,12 @@ const (
 
 var (
 	fillDefaultUnmarshaler = mapping.NewUnmarshaler(jsonTagKey, mapping.WithDefault())
-	loaders                = map[string]func([]byte, any) error{
-		".json":  LoadFromJsonBytes,
-		".json5": LoadFromJson5Bytes,
-		".toml":  LoadFromTomlBytes,
-		".yaml":  LoadFromYamlBytes,
-		".yml":   LoadFromYamlBytes,
+	converters             = map[string]func([]byte) ([]byte, error){
+		".json":  nil,
+		".json5": encoding.Json5ToJson,
+		".toml":  encoding.TomlToJson,
+		".yaml":  encoding.YamlToJson,
+		".yml":   encoding.YamlToJson,
 	}
 )
 
@@ -49,7 +50,7 @@ func Load(file string, v any, opts ...Option) error {
 		return err
 	}
 
-	loader, ok := loaders[strings.ToLower(path.Ext(file))]
+	convert, ok := converters[strings.ToLower(path.Ext(file))]
 	if !ok {
 		return fmt.Errorf("unrecognized file type: %s", file)
 	}
@@ -60,14 +61,15 @@ func Load(file string, v any, opts ...Option) error {
 	}
 
 	if opt.env {
-		expanded, err := expandEnv(string(content))
-		if err != nil {
-			return err
-		}
-		content = []byte(expanded)
+		content, err = expandConfigEnv(content, convert)
+	} else if convert != nil {
+		content, err = convert(content)
+	}
+	if err != nil {
+		return err
 	}
 
-	return loader(content, v)
+	return LoadFromJsonBytes(content, v)
 }
 
 // LoadConfig loads config into v from file, .json, .json5, .toml, .yaml and .yml are acceptable.
@@ -88,6 +90,7 @@ func LoadFromJsonBytes(content []byte, v any) error {
 		return err
 	}
 
+	addDottedFieldPaths(info)
 	lowerCaseKeyMap, err := toLowerCaseKeyMap(m, info)
 	if err != nil {
 		return err
@@ -248,6 +251,10 @@ func buildStructFieldsInfo(tp reflect.Type, fullName string) (*fieldInfo, error)
 		}
 
 		name := getTagName(field)
+		if name == "-" {
+			continue
+		}
+
 		lowerCaseName := toLowerCase(name)
 		ft := mapping.Deref(field.Type)
 		// flatten anonymous fields
@@ -297,6 +304,51 @@ func mergeFields(prev *fieldInfo, children map[string]*fieldInfo, fullName strin
 	}
 
 	return nil
+}
+
+// addDottedFieldPaths mirrors mapping's dotted lookup in the normalization
+// tree. Do this after building the tree so synthetic paths cannot change the
+// conflict checks for actual struct fields.
+func addDottedFieldPaths(info *fieldInfo) {
+	if info.mapField != nil {
+		addDottedFieldPaths(info.mapField)
+	}
+
+	var dotted []string
+	for name, child := range info.children {
+		addDottedFieldPaths(child)
+		if strings.ContainsRune(name, '.') {
+			dotted = append(dotted, name)
+		}
+	}
+
+	slices.Sort(dotted)
+	for _, name := range dotted {
+		keys := strings.FieldsFunc(name, func(r rune) bool { return r == '.' })
+		addFieldPath(info, keys, info.children[name])
+	}
+}
+
+func addFieldPath(info *fieldInfo, keys []string, child *fieldInfo) {
+	if len(keys) == 0 || info.mapField != nil {
+		return
+	}
+
+	key := keys[0]
+	next := info.children[key]
+	if len(keys) == 1 {
+		// A real field can also expose a value already selected by this path.
+		if next == nil {
+			info.children[key] = child
+		}
+		return
+	}
+
+	if next == nil {
+		next = &fieldInfo{children: make(map[string]*fieldInfo)}
+		info.children[key] = next
+	}
+	addFieldPath(next, keys[1:], child)
 }
 
 func toLowerCase(s string) string {
