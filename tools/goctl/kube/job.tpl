@@ -13,8 +13,10 @@ spec:
           serviceAccountName: {{.ServiceAccount}}{{end}}
           securityContext:
             runAsNonRoot: true
+            # Match the non-root UID and GID in the generated Dockerfile.
             runAsUser: 65532
             runAsGroup: 65532
+            # Give this group access to writable volumes such as emptyDir.
             fsGroup: 65532
             seccompProfile:
               type: RuntimeDefault

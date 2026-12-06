@@ -33,5 +33,6 @@ COPY {{.GoRelPath}}/etc /app/etc
 {{if .HasPort}}
 EXPOSE {{.Port}}
 {{end}}
+# Default non-root UID:GID. Numeric IDs work in scratch without user or group entries.
 USER 65532:65532
 CMD ["./{{.ExeFile}}"{{.Argument}}]
