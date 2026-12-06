@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -12,6 +11,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/conf"
 )
 
@@ -243,58 +243,52 @@ func TestServerStartActual(t *testing.T) {
 }
 
 func TestServerStartStreamable(t *testing.T) {
-	// Test with Streamable transport
 	c := McpConf{}
 	c.Host = "127.0.0.1"
-	c.Port = 19081
+	c.Port = getFreePort(t)
 	c.Mcp.Name = "streamable-start-test"
 	c.Mcp.UseStreamable = true
-	c.Mcp.SseEndpoint = "/sse"
 	c.Mcp.MessageEndpoint = "/message"
-	c.Mcp.SseTimeout = 1 * time.Second
-	c.Mcp.MessageTimeout = 1 * time.Second
+	c.Mcp.MessageTimeout = 2 * time.Second
+	c.Mcp.SseTimeout = 2 * time.Second
 
 	server := NewMcpServer(c)
+	AddTool(server, &Tool{Name: "session_id"}, func(_ context.Context, req *CallToolRequest, _ struct{}) (*CallToolResult, any, error) {
+		return &CallToolResult{
+			Content: []Content{&TextContent{Text: "session ID: " + req.Session.ID()}},
+		}, nil, nil
+	})
 
-	// Start server in goroutine
-	go func() {
-		server.Start()
-	}()
+	go server.Start()
+	t.Cleanup(server.Stop)
 
-	// Give server time to start
-	time.Sleep(300 * time.Millisecond)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", c.Port, c.Mcp.MessageEndpoint)
+	waitForServerReady(t, endpoint, 2*time.Second)
 
-	// Make a GET request first (SSE connection)
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:19081/message", nil)
-	if err == nil {
-		req.Header.Set("Accept", "text/event-stream")
-		resp, err := client.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			// GET request should work
-			assert.True(t, resp.StatusCode > 0)
-		}
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		t.Run(version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+
+			client := sdkmcp.NewClient(&sdkmcp.Implementation{
+				Name:    "streamable-test-client",
+				Version: "1.0.0",
+			}, nil)
+			session, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
+				Endpoint: endpoint,
+			}, &sdkmcp.ClientSessionOptions{ProtocolVersion: version})
+			require.NoError(t, err)
+			defer session.Close()
+
+			require.Equal(t, version, session.InitializeResult().ProtocolVersion)
+			require.Empty(t, session.ID())
+
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "session_id"})
+			require.NoError(t, err)
+			require.False(t, result.IsError)
+			require.Equal(t, []Content{&TextContent{Text: "session ID: "}}, result.Content)
+		})
 	}
-
-	// Also make a POST request (for message)
-	jsonData := []byte(`{"jsonrpc":"2.0","method":"ping","id":1}`)
-	req2, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:19081/message", bytes.NewBuffer(jsonData))
-	if err == nil {
-		req2.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req2)
-		if err == nil {
-			resp.Body.Close()
-			// POST request should also work
-			assert.True(t, resp.StatusCode > 0)
-		}
-	}
-
-	// Stop the server
-	server.Stop()
-
-	// Give it time to shutdown
-	time.Sleep(100 * time.Millisecond)
 }
 
 func TestSSEHandlerCallback(t *testing.T) {
