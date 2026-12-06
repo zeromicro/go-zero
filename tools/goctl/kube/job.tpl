@@ -11,9 +11,23 @@ spec:
       template:
         spec:{{if .ServiceAccount}}
           serviceAccountName: {{.ServiceAccount}}{{end}}
-	      {{end}}containers:
+          securityContext:
+            runAsNonRoot: true
+            # Match the non-root UID and GID in the generated Dockerfile.
+            runAsUser: 10001
+            runAsGroup: 10001
+            # Give this group access to writable volumes such as emptyDir.
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
           - name: {{.Name}}
             image: # todo image url
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop: ["ALL"]
             resources:
               requests:
                 cpu: {{.RequestCpu}}m
@@ -25,13 +39,13 @@ spec:
             - ./{{.ServiceName}}
             - -f
             - ./{{.Name}}.yaml
+            # For file logging, mount a writable volume outside /app and set Log.Path to its mount path.
             volumeMounts:
-            - name: timezone
-              mountPath: /etc/localtime
+            - name: tmp
+              mountPath: /tmp
           imagePullSecrets:
           - name: # registry secret, if no, remove this
           restartPolicy: OnFailure
           volumes:
-          - name: timezone
-            hostPath:
-              path: /usr/share/zoneinfo/Asia/Shanghai
+          - name: tmp
+            emptyDir: {}

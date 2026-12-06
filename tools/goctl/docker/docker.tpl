@@ -28,9 +28,11 @@ ENV TZ {{.Timezone}}
 WORKDIR /app
 COPY --from=builder /app/{{.ExeFile}} /app/{{.ExeFile}}
 {{if .Argument -}}
-COPY {{.GoRelPath}}/etc /app/etc
+COPY --chown=10001:10001 {{.GoRelPath}}/etc /app/etc
 {{- end}}
 {{if .HasPort}}
 EXPOSE {{.Port}}
 {{end}}
+# Default non-root UID:GID. Numeric IDs work in scratch without user or group entries.
+USER 10001:10001
 CMD ["./{{.ExeFile}}"{{.Argument}}]

@@ -3,7 +3,9 @@ package docker
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -373,4 +375,17 @@ func TestPR4343_BugFixes(t *testing.T) {
 				"Fix should work for projPath=%s, goFile=%s", tc.projPath, tc.goFile)
 		}
 	})
+}
+
+func TestDockerTemplateConfigOwnership(t *testing.T) {
+	tmpl, err := template.New("docker").Parse(dockerTemplate)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	require.NoError(t, tmpl.Execute(&out, Docker{
+		BaseImage: "scratch", GoRelPath: ".", GoMainFrom: "main.go", ExeFile: "main",
+		Argument: `, "-f", "etc/main.yaml"`,
+	}))
+	require.Contains(t, out.String(), "COPY --chown=10001:10001 ./etc /app/etc\n")
+	require.Contains(t, out.String(), "USER 10001:10001\n")
 }
