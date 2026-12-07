@@ -14,10 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/builder"
-	"github.com/zeromicro/go-zero/core/stringx"
+	corstringx "github.com/zeromicro/go-zero/core/stringx"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/parser"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
+	"github.com/zeromicro/go-zero/tools/goctl/util/stringx"
 )
 
 //go:embed testdata/user.sql
@@ -158,8 +159,8 @@ func TestFields(t *testing.T) {
 	var (
 		studentFieldNames          = builder.RawFieldNames(&Student{})
 		studentRows                = strings.Join(studentFieldNames, ",")
-		studentRowsExpectAutoSet   = strings.Join(stringx.Remove(studentFieldNames, "`id`", "`create_time`", "`update_time`"), ",")
-		studentRowsWithPlaceHolder = strings.Join(stringx.Remove(studentFieldNames, "`id`", "`create_time`", "`update_time`"), "=?,") + "=?"
+		studentRowsExpectAutoSet   = strings.Join(corstringx.Remove(studentFieldNames, "`id`", "`create_time`", "`update_time`"), ",")
+		studentRowsWithPlaceHolder = strings.Join(corstringx.Remove(studentFieldNames, "`id`", "`create_time`", "`update_time`"), "=?,") + "=?"
 	)
 
 	assert.Equal(t, []string{"`id`", "`name`", "`age`", "`score`", "`create_time`", "`update_time`"}, studentFieldNames)
@@ -186,6 +187,7 @@ func Test_genPublicModel(t *testing.T) {
 	require.NoError(t, err)
 
 	tables, err := parser.Parse(modelFilename, "", false)
+	require.NoError(t, err)
 	require.Equal(t, 1, len(tables))
 
 	code, err := g.genModelCustom(*tables[0], false)
@@ -197,4 +199,86 @@ func Test_genPublicModel(t *testing.T) {
 	}`))
 	assert.True(t, strings.Contains(code, "customTestUserModel struct {\n\t\t*defaultTestUserModel\n\t}\n"))
 	assert.True(t, strings.Contains(code, "func NewTestUserModel(conn sqlx.SqlConn) TestUserModel {"))
+}
+
+func TestGenFindOneByFieldWithPartialIndex(t *testing.T) {
+	primaryField := &parser.Field{
+		Name:     stringx.From("id"),
+		DataType: "int64",
+		Comment:  "主键",
+	}
+	emailField := &parser.Field{
+		Name:     stringx.From("email"),
+		DataType: "string",
+		Comment:  "邮箱",
+	}
+	buildTable := func(uniqueIndex map[string][]*parser.Field, predicates map[string]string) Table {
+		parsedTable := parser.Table{
+			Name:                 stringx.From("user"),
+			Db:                   stringx.From("go_zero"),
+			PrimaryKey:           parser.Primary{Field: *primaryField},
+			UniqueIndex:          uniqueIndex,
+			UniqueIndexPredicate: predicates,
+			Fields:               []*parser.Field{primaryField, emailField},
+		}
+		primaryKey, uniqueKeys := genCacheKeys("cache", parsedTable)
+		return Table{
+			Table:                  parsedTable,
+			PrimaryCacheKey:        primaryKey,
+			UniqueCacheKey:         uniqueKeys,
+			ContainsUniqueCacheKey: len(uniqueKeys) > 0,
+		}
+	}
+
+	t.Run("single partial index", func(t *testing.T) {
+		table := buildTable(
+			map[string][]*parser.Field{"idx_active_email": {emailField}},
+			map[string]string{"idx_active_email": "(status = 1) AND (deleted_at IS NULL)"},
+		)
+		result, err := genFindOneByField(table, false, true)
+		assert.NoError(t, err)
+
+		// The predicate is wrapped in parentheses and appended to the WHERE clause.
+		assert.Contains(t, result.findOneMethod,
+			"where email = $1 and ((status = 1) AND (deleted_at IS NULL))")
+		// A lone partial index keeps the plain method name.
+		assert.Equal(t, 1, strings.Count(result.findOneMethod, "FindOneByEmail("))
+		assert.Equal(t, 1, strings.Count(result.findOneInterfaceMethod, "FindOneByEmail("))
+	})
+
+	t.Run("non-partial index", func(t *testing.T) {
+		table := buildTable(
+			map[string][]*parser.Field{"email_unique": {emailField}},
+			map[string]string{},
+		)
+		result, err := genFindOneByField(table, false, true)
+		assert.NoError(t, err)
+		assert.Contains(t, result.findOneMethod, "where email = $1 limit 1")
+		assert.NotContains(t, result.findOneMethod, " and (")
+	})
+
+	t.Run("two partial indexes on the same column", func(t *testing.T) {
+		table := buildTable(
+			map[string][]*parser.Field{"idx_active_email": {emailField}, "idx_deleted_email": {emailField}},
+			map[string]string{
+				"idx_active_email":  "(status = 1)",
+				"idx_deleted_email": "(deleted_at IS NULL)",
+			},
+		)
+		for _, withCache := range []bool{false, true} {
+			result, err := genFindOneByField(table, withCache, true)
+			assert.NoError(t, err)
+
+			// Same column set → both the methods and the interface entries are
+			// disambiguated with the index name, otherwise the generated code would
+			// declare FindOneByEmail twice and fail to compile.
+			for _, code := range []string{result.findOneMethod, result.findOneInterfaceMethod} {
+				assert.Equal(t, 1, strings.Count(code, "FindOneByEmailIdxActiveEmail("), "withCache=%v", withCache)
+				assert.Equal(t, 1, strings.Count(code, "FindOneByEmailIdxDeletedEmail("), "withCache=%v", withCache)
+				assert.NotContains(t, code, "FindOneByEmail(", "withCache=%v", withCache)
+			}
+			assert.Contains(t, result.findOneMethod, "where email = $1 and ((status = 1))")
+			assert.Contains(t, result.findOneMethod, "where email = $1 and ((deleted_at IS NULL))")
+		}
+	})
 }
