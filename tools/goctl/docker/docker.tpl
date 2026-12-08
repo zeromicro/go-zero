@@ -1,6 +1,11 @@
-FROM golang:{{.Version}}alpine AS builder
+# syntax=docker/dockerfile:1
+
+FROM --platform=$BUILDPLATFORM golang:{{.Version}}alpine AS builder
 
 LABEL stage=gobuilder
+
+ARG TARGETOS
+ARG TARGETARCH
 
 ENV CGO_ENABLED 0
 
@@ -15,7 +20,7 @@ ADD go.sum .
 RUN go mod download
 COPY . .
 
-RUN go build -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
 
 
 FROM {{.BaseImage}}

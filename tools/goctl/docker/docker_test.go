@@ -389,3 +389,46 @@ func TestDockerTemplateConfigOwnership(t *testing.T) {
 	require.Contains(t, out.String(), "COPY --chown=10001:10001 ./etc /app/etc\n")
 	require.Contains(t, out.String(), "USER 10001:10001\n")
 }
+
+func TestDockerTemplateMultiPlatform(t *testing.T) {
+	tmpl, err := template.New("docker").Parse(dockerTemplate)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	require.NoError(t, tmpl.Execute(&out, Docker{
+		BaseImage: "scratch", GoRelPath: ".", GoMainFrom: "main.go", ExeFile: "main",
+		Version: "1.24-",
+	}))
+	dockerfile := out.String()
+
+	// The syntax directive must be the first line, otherwise Docker ignores it.
+	lines := strings.Split(dockerfile, "\n")
+	require.NotEmpty(t, lines)
+	assert.Equal(t, "# syntax=docker/dockerfile:1", lines[0])
+
+	// The build stage must run on the build platform and cross-compile for the
+	// target platform, so that no emulation is needed when building multi-arch
+	// images.
+	assert.Contains(t, dockerfile, "FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder\n")
+	assert.Contains(t, dockerfile, "\nARG TARGETOS\n")
+	assert.Contains(t, dockerfile, "\nARG TARGETARCH\n")
+	assert.Contains(t, dockerfile,
+		"RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=\"-s -w\" -o /app/main main.go\n")
+
+	// The platform build args must be declared before they are used.
+	argOSPos := strings.Index(dockerfile, "ARG TARGETOS")
+	argArchPos := strings.Index(dockerfile, "ARG TARGETARCH")
+	buildPos := strings.Index(dockerfile, "GOOS=$TARGETOS")
+	require.NotEqual(t, -1, argOSPos)
+	require.NotEqual(t, -1, argArchPos)
+	require.NotEqual(t, -1, buildPos)
+	assert.Less(t, argOSPos, buildPos)
+	assert.Less(t, argArchPos, buildPos)
+
+	// The runtime stage must not be pinned to the build platform, otherwise the
+	// produced image would run on the build host architecture instead of the
+	// target one.
+	runtimePos := strings.Index(dockerfile, "\nFROM scratch\n")
+	require.NotEqual(t, -1, runtimePos)
+	assert.NotContains(t, dockerfile[runtimePos:], "--platform=")
+}
