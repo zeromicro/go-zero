@@ -49,3 +49,26 @@ func TestUnmarshalOptionalDepKeepsRange(t *testing.T) {
 		})
 	}
 }
+
+func TestUnmarshalOptionalDepKeepsInherit(t *testing.T) {
+	type endpoint struct {
+		Host string `json:"host"`
+		Port int    `json:"port"`
+	}
+	type service struct {
+		Dep      string   `json:"dep,optional"`
+		Endpoint endpoint `json:"endpoint,optional=dep,inherit"`
+	}
+	var cfg struct {
+		Endpoint endpoint `json:"endpoint"`
+		Service  service  `json:"service"`
+	}
+
+	input := []byte(`{
+		"endpoint": {"host": "localhost", "port": 8080},
+		"service": {"dep": "yes", "endpoint": {"port": 8888}}
+	}`)
+	if assert.NoError(t, UnmarshalJsonBytes(input, &cfg)) {
+		assert.Equal(t, endpoint{Host: "localhost", Port: 8888}, cfg.Service.Endpoint)
+	}
+}
