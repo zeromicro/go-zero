@@ -28,7 +28,7 @@ func copyResponseHeaders(dst, src http.Header) {
 	connectionHeaders := make(map[string]struct{})
 	for _, value := range src.Values("Connection") {
 		for option := range strings.SplitSeq(value, ",") {
-			if option = strings.TrimSpace(option); option != "" {
+			if option = strings.TrimSpace(option); len(option) > 0 {
 				connectionHeaders[http.CanonicalHeaderKey(option)] = struct{}{}
 			}
 		}
