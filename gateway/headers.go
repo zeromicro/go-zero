@@ -25,8 +25,18 @@ var hopByHopHeaders = []string{
 // the gateway, so "Keep-Alive" or "Proxy-Authenticate" of the upstream would
 // describe a connection it does not have.
 func copyResponseHeaders(dst, src http.Header) {
+	connectionHeaders := make(map[string]struct{})
+	for _, value := range src.Values("Connection") {
+		for option := range strings.SplitSeq(value, ",") {
+			if option = strings.TrimSpace(option); option != "" {
+				connectionHeaders[http.CanonicalHeaderKey(option)] = struct{}{}
+			}
+		}
+	}
+
 	for key, values := range src {
-		if isHopByHopHeader(key) {
+		_, connectionSpecific := connectionHeaders[http.CanonicalHeaderKey(key)]
+		if connectionSpecific || isHopByHopHeader(key) {
 			continue
 		}
 
