@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/fs"
 )
 
@@ -37,7 +38,9 @@ func TestPropertiesEnv(t *testing.T) {
     app.program=app
 
 	app.env1 = ${FOO}
-	app.env2 = $none
+	app.env2 = $EMPTY
+	app.env3 = p$$w0rd$FOO
+	app.env4 = $RAW
 
     # this is comment
     app.threads = 5`
@@ -46,6 +49,8 @@ func TestPropertiesEnv(t *testing.T) {
 	defer os.Remove(tmpfile)
 
 	t.Setenv("FOO", "2")
+	t.Setenv("EMPTY", "")
+	t.Setenv("RAW", "p$$w0rd$FOO")
 
 	props, err := LoadProperties(tmpfile, UseEnv())
 	assert.Nil(t, err)
@@ -54,6 +59,8 @@ func TestPropertiesEnv(t *testing.T) {
 	assert.Equal(t, 5, props.GetInt("app.threads"))
 	assert.Equal(t, "2", props.GetString("app.env1"))
 	assert.Equal(t, "", props.GetString("app.env2"))
+	assert.Equal(t, "p$w0rd2", props.GetString("app.env3"))
+	assert.Equal(t, "p$$w0rd$FOO", props.GetString("app.env4"))
 
 	val := props.ToString()
 	assert.Contains(t, val, "app.name")
@@ -61,6 +68,19 @@ func TestPropertiesEnv(t *testing.T) {
 	assert.Contains(t, val, "app.threads")
 	assert.Contains(t, val, "app.env1")
 	assert.Contains(t, val, "app.env2")
+}
+
+func TestLoadPropertiesWithUnsetEnv(t *testing.T) {
+	const name = "GO_ZERO_CONF_TEST_UNSET"
+	t.Setenv(name, "")
+	require.NoError(t, os.Unsetenv(name))
+
+	file, err := createTempFile(t, ".properties", "password = ${"+name+"}")
+	require.NoError(t, err)
+
+	props, err := LoadProperties(file, UseEnv())
+	require.ErrorContains(t, err, `property "password": environment variable "`+name+`" is not set`)
+	require.Nil(t, props)
 }
 
 func TestLoadProperties_badContent(t *testing.T) {

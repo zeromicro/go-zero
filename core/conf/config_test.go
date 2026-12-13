@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/fs"
 	"github.com/zeromicro/go-zero/core/hash"
 )
@@ -153,7 +154,7 @@ func TestConfigJson5Env(t *testing.T) {
 	a: "foo",
 	b: 1,
 	c: "${FOO}",
-	d: "abcd!@#$a12 3",
+	d: "abcd!@#$$a12 3",
 }`
 	t.Setenv("FOO", "2")
 
@@ -170,7 +171,7 @@ func TestConfigJson5Env(t *testing.T) {
 	assert.Equal(t, "foo", val.A)
 	assert.Equal(t, 1, val.B)
 	assert.Equal(t, "2", val.C)
-	assert.Equal(t, "abcd!@# 3", val.D)
+	assert.Equal(t, "abcd!@#$a12 3", val.D)
 }
 
 func TestLoadFromJson5Bytes(t *testing.T) {
@@ -385,7 +386,7 @@ func TestConfigJsonEnv(t *testing.T) {
 	"a": "foo",
 	"b": 1,
 	"c": "${FOO}",
-	"d": "abcd!@#$a12 3"
+	"d": "abcd!@#$$a12 3"
 }`
 	t.Setenv("FOO", "2")
 	for _, test := range tests {
@@ -404,9 +405,67 @@ func TestConfigJsonEnv(t *testing.T) {
 			assert.Equal(t, "foo", val.A)
 			assert.Equal(t, 1, val.B)
 			assert.Equal(t, "2", val.C)
-			assert.Equal(t, "abcd!@# 3", val.D)
+			assert.Equal(t, "abcd!@#$a12 3", val.D)
 		})
 	}
+}
+
+func TestLoadWithUnsetEnv(t *testing.T) {
+	const name = "GO_ZERO_CONF_TEST_UNSET"
+	t.Setenv(name, "")
+	require.NoError(t, os.Unsetenv(name))
+
+	file, err := createTempFile(t, ".yaml", "password: prefix-$"+name)
+	require.NoError(t, err)
+
+	var cfg struct{ Password string }
+	require.ErrorContains(t, Load(file, &cfg, UseEnv()), name)
+	require.Empty(t, cfg.Password)
+	require.NoError(t, Load(file, &cfg))
+	require.Equal(t, "prefix-$"+name, cfg.Password)
+}
+
+func TestLoadRejectsAmbiguousConfigKeys(t *testing.T) {
+	type auth struct {
+		Token string
+	}
+	type config struct {
+		Auth     *auth                      `json:",optional"`
+		Services []auth                     `json:",optional"`
+		Accounts map[string]map[string]auth `json:",optional"`
+	}
+
+	tests := []struct {
+		name  string
+		input string
+		err   string
+	}{
+		{"root", `{"Auth":null,"AUTH":null}`, `ambiguous config keys "AUTH" and "Auth" both map to field "auth"`},
+		{"nested", `{"Auth":{"Token":"one","token":"two"}}`, `config key "Auth": ambiguous config keys "Token" and "token"`},
+		{"slice", `{"Services":[{"Token":"one","token":"two"}]}`, `config key "Services": element 0: ambiguous config keys "Token" and "token"`},
+		{"map", `{"Accounts":{"Primary":{"Token":{"Token":"one","token":"two"}}}}`, `config key "Token": ambiguous config keys "Token" and "token"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var cfg config
+			require.ErrorContains(t, LoadFromJsonBytes([]byte(test.input), &cfg), test.err)
+			require.Equal(t, config{}, cfg)
+		})
+	}
+
+	var cfg config
+	require.NoError(t, LoadFromYamlBytes([]byte(`
+Accounts:
+  Primary:
+    Token:
+      TOKEN: one
+    token:
+      token: two
+Ignored:
+  Auth: one
+  auth: two
+`), &cfg))
+	require.Equal(t, map[string]auth{"Token": {Token: "one"}, "token": {Token: "two"}}, cfg.Accounts["Primary"])
 }
 
 func TestToCamelCase(t *testing.T) {
@@ -1769,4 +1828,150 @@ func TestLoadValidation_Consistency(t *testing.T) {
 			assert.Equal(t, validValue, cfg2.Value)
 		})
 	}
+}
+
+func TestLoadWithEnvComments(t *testing.T) {
+	const (
+		comment = "GO_ZERO_CONF_TEST_COMMENT"
+		missing = "GO_ZERO_CONF_TEST_MISSING"
+	)
+	for _, name := range []string{comment, missing} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
+	t.Setenv("GO_ZERO_CONF_TEST_PORT", "8080")
+
+	commentRef := "${" + comment + "}"
+	missingRef := "${" + missing + "}"
+	tests := []struct {
+		ext, valid, invalid string
+	}{
+		{
+			".yaml",
+			"# Production example: " + commentRef + "\nport: ${GO_ZERO_CONF_TEST_PORT} # " + commentRef,
+			"# " + commentRef + "\nport: " + missingRef,
+		},
+		{
+			".json5",
+			"/* Production example: " + commentRef + " */ {port: ${GO_ZERO_CONF_TEST_PORT}}",
+			"// " + commentRef + "\n{port: " + missingRef + "}",
+		},
+		{
+			".toml",
+			"# Production example: " + commentRef + "\nport = ${GO_ZERO_CONF_TEST_PORT}",
+			"# " + commentRef + "\nport = " + missingRef,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.ext, func(t *testing.T) {
+			var cfg struct{ Port int }
+			file, err := createTempFile(t, test.ext, test.valid)
+			require.NoError(t, err)
+			require.NoError(t, Load(file, &cfg, UseEnv()))
+			require.Equal(t, 8080, cfg.Port)
+
+			file, err = createTempFile(t, test.ext, test.invalid)
+			require.NoError(t, err)
+			err = Load(file, &cfg, UseEnv())
+			require.ErrorContains(t, err, missing)
+			require.NotContains(t, err.Error(), comment)
+		})
+	}
+}
+
+func TestLoadWithEnvInCommentLikeStrings(t *testing.T) {
+	const missing = "GO_ZERO_CONF_TEST_MISSING"
+	t.Setenv(missing, "")
+	require.NoError(t, os.Unsetenv(missing))
+
+	ref := "${" + missing + "}"
+	tests := []struct {
+		ext, content string
+	}{
+		{".yaml", "message: |\n  # " + ref + "\n"},
+		{".yaml", "message: \"# " + ref + "\""},
+		{".json5", "{message: '// " + ref + "'}"},
+		{".toml", "message = '''\n# " + ref + "\n'''"},
+	}
+	for _, test := range tests {
+		t.Run(test.ext, func(t *testing.T) {
+			file, err := createTempFile(t, test.ext, test.content)
+			require.NoError(t, err)
+			var cfg struct{ Message string }
+			require.ErrorContains(t, Load(file, &cfg, UseEnv()), missing)
+		})
+	}
+}
+
+func TestLoadDottedConfigKeys(t *testing.T) {
+	var cfg struct {
+		Value  string
+		Nested string `json:"section.value"`
+		Deeper string `json:"section.settings.token"`
+	}
+	require.NoError(t, LoadFromJsonBytes(
+		[]byte(`{"Value":"root","Section":{"Value":"nested","Settings":{"TOKEN":"deep"}}}`), &cfg))
+	require.Equal(t, "root", cfg.Value)
+	require.Equal(t, "nested", cfg.Nested)
+	require.Equal(t, "deep", cfg.Deeper)
+
+	require.ErrorContains(t, LoadFromJsonBytes(
+		[]byte(`{"Value":"root","section":{"Value":"one","value":"two","settings":{"token":"deep"}}}`),
+		&cfg), `ambiguous config keys "Value" and "value"`)
+}
+
+func TestLoadIgnoresEmbeddedFieldKeys(t *testing.T) {
+	type Ignored struct {
+		Auth string
+	}
+
+	var cfg struct {
+		Ignored `json:"-"`
+		Name    string
+	}
+	require.NoError(t, LoadFromJsonBytes([]byte(`{"Name":"service","Auth":"one","auth":"two"}`), &cfg))
+	require.Empty(t, cfg.Ignored.Auth)
+	require.Equal(t, "service", cfg.Name)
+}
+
+func TestLoadRejectsUnsetEnvInNumber(t *testing.T) {
+	const variable = "GO_ZERO_CONF_TEST_NUMBER_SUFFIX"
+	t.Setenv(variable, "")
+	require.NoError(t, os.Unsetenv(variable))
+
+	file, err := createTempFile(t, ".json5", `{"port":0e0${`+variable+`}}`)
+	require.NoError(t, err)
+	var cfg struct{ Port int }
+	require.ErrorContains(t, Load(file, &cfg, UseEnv()), variable)
+}
+
+func TestLoadDottedPathIgnoresUnusedFlatKeys(t *testing.T) {
+	var cfg struct {
+		Value string `json:"section.value"`
+	}
+	require.NoError(t, LoadFromJsonBytes([]byte(
+		`{"section":{"value":"ok"},"section.value":"unused","SECTION.VALUE":"unused"}`), &cfg))
+	require.Equal(t, "ok", cfg.Value)
+}
+
+func TestLoadDottedPathMergesStructFields(t *testing.T) {
+	var cfg struct {
+		Section struct {
+			Auth struct {
+				Token string
+			}
+		}
+		Alias struct {
+			Password string
+		} `json:"section.auth"`
+	}
+	require.NoError(t, LoadFromJsonBytes(
+		[]byte(`{"Section":{"Auth":{"TOKEN":"token","PASSWORD":"password"}}}`), &cfg))
+	require.Equal(t, "token", cfg.Section.Auth.Token)
+	require.Equal(t, "password", cfg.Alias.Password)
+
+	require.ErrorContains(t, LoadFromJsonBytes(
+		[]byte(`{"section":{"auth":{"token":"token","Password":"one","password":"two"}}}`),
+		&cfg), `ambiguous config keys "Password" and "password"`)
 }
