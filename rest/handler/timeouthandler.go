@@ -99,7 +99,8 @@ func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		// We don't need to write header 200, because it's written by default.
 		// If we write it again, it will cause a warning: `http: superfluous response.WriteHeader call`.
-		if tw.code != http.StatusOK {
+		// If the handler flushed, Flush has already sent the status code.
+		if tw.code != http.StatusOK && !tw.flushed {
 			w.WriteHeader(tw.code)
 		}
 		w.Write(tw.wbuf.Bytes())
@@ -129,6 +130,7 @@ type timeoutWriter struct {
 	mu          sync.Mutex
 	timedOut    bool
 	wroteHeader bool
+	flushed     bool
 	code        int
 }
 
@@ -141,9 +143,28 @@ func (tw *timeoutWriter) Flush() {
 		return
 	}
 
+	tw.mu.Lock()
+	defer tw.mu.Unlock()
+
+	// The timeout response has been written, nothing more may go out.
+	if tw.timedOut {
+		return
+	}
+
 	header := tw.w.Header()
 	for k, v := range tw.h {
 		header[k] = v
+	}
+
+	// The first flush sends the response header, so the buffered status code
+	// has to go out before the body. Otherwise the underlying writer answers
+	// 200 no matter what the handler passed to WriteHeader.
+	if !tw.flushed {
+		tw.flushed = true
+		tw.wroteHeader = true
+		if tw.code != http.StatusOK {
+			tw.w.WriteHeader(tw.code)
+		}
 	}
 
 	tw.w.Write(tw.wbuf.Bytes())
