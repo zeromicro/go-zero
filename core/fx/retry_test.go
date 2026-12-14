@@ -134,6 +134,22 @@ func TestRetryCtx(t *testing.T) {
 		}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
 	})
 
+	t.Run("timeout cancels the ctx passed to fn", func(t *testing.T) {
+		canceled := make(chan bool, 1)
+		err := DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
+			select {
+			case <-ctx.Done():
+				canceled <- true
+				return ctx.Err()
+			case <-time.After(time.Second):
+				canceled <- false
+				return errors.New("any")
+			}
+		}, WithTimeout(time.Millisecond*50))
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.True(t, <-canceled, "fn should see its ctx canceled when the retry timeout passes")
+	})
+
 	t.Run("with deadline exceeded", func(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(time.Millisecond*250))
 		defer cancel()
