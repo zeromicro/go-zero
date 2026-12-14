@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 func TestDockerCommand_EtcDirResolution(t *testing.T) {
@@ -388,4 +389,262 @@ func TestDockerTemplateConfigOwnership(t *testing.T) {
 	}))
 	require.Contains(t, out.String(), "COPY --chown=10001:10001 ./etc /app/etc\n")
 	require.Contains(t, out.String(), "USER 10001:10001\n")
+}
+
+// assertPlatformEnvMapping checks that the Docker target platform variant is
+// mapped onto the matching Go architecture knob.
+func assertPlatformEnvMapping(t *testing.T, dockerfile string) {
+	t.Helper()
+
+	for _, mapping := range []string{
+		`amd64) export GOAMD64="${TARGETVARIANT:-v1}"`,
+		`arm) export GOARM="${TARGETVARIANT#v}"`,
+		`""|v8|v9) export GOARM64="${TARGETVARIANT:-v8}.0"`,
+		`*) export GOARM64="$TARGETVARIANT"`,
+		`386) export GO386="${TARGETVARIANT:-sse2}"`,
+		`mips|mipsle) export GOMIPS="${TARGETVARIANT:-hardfloat}"`,
+		`mips64|mips64le) export GOMIPS64="${TARGETVARIANT:-hardfloat}"`,
+		`ppc64|ppc64le) export GOPPC64="${TARGETVARIANT:-power8}"`,
+		`riscv64) export GORISCV64="${TARGETVARIANT:-rva20u64}"`,
+		`GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /app/main main.go`,
+	} {
+		assert.Contains(t, dockerfile, mapping)
+	}
+}
+
+func TestDockerTemplateClassicBuilderCompatible(t *testing.T) {
+	tmpl, err := template.New("docker").Parse(dockerTemplate)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	require.NoError(t, tmpl.Execute(&out, Docker{
+		BaseImage: "scratch", GoRelPath: ".", GoMainFrom: "main.go", ExeFile: "main",
+		Version: "1.24-",
+	}))
+	dockerfile := out.String()
+
+	// docker.tpl is the DOCKER_BUILDKIT=0 variant: a plain, native build with
+	// none of the BuildKit-only flags or platform args.
+	for _, unsupported := range []string{
+		"ARG TARGETOS",
+		"ARG TARGETARCH",
+		"ARG TARGETVARIANT",
+		"GOOS=",
+		"GOARCH=",
+		"--platform=",
+		"--mount=",
+		"# syntax=",
+	} {
+		assert.NotContains(t, dockerfile, unsupported, unsupported)
+	}
+
+	lines := strings.Split(dockerfile, "\n")
+	require.NotEmpty(t, lines)
+	assert.Equal(t, "FROM golang:1.24-alpine AS builder", lines[0])
+	assert.Contains(t, dockerfile,
+		"RUN go build -trimpath -ldflags=\"-s -w\" -o /app/main main.go\n")
+}
+
+func TestDockerTemplateBuildKit(t *testing.T) {
+	tmpl, err := template.New("docker").Parse(dockerBuildkitTemplate)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	require.NoError(t, tmpl.Execute(&out, Docker{
+		BaseImage: "scratch", GoRelPath: ".", GoMainFrom: "main.go", ExeFile: "main",
+		Version:          "1.24-",
+		ModCacheMount:    "--mount=type=cache,target=/go/pkg/mod ",
+		BuildCacheMounts: "--mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build ",
+		HasTimezone:      true,
+		Timezone:         "Asia/Shanghai",
+	}))
+	dockerfile := out.String()
+
+	// No syntax directive is used: the cache mounts rely on the Dockerfile
+	// frontend bundled with BuildKit.
+	assert.NotContains(t, dockerfile, "# syntax=")
+
+	// ENV uses the key=value form.
+	assert.Contains(t, dockerfile, "\nENV CGO_ENABLED=0\n")
+	assert.Contains(t, dockerfile, "\nENV TZ=Asia/Shanghai\n")
+	assert.NotContains(t, dockerfile, "ENV CGO_ENABLED 0")
+	assert.NotContains(t, dockerfile, "ENV TZ ")
+
+	// The builder stage is pinned to the build platform so Go cross-compiles
+	// natively instead of running under QEMU.
+	assert.Contains(t, dockerfile, "FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder\n")
+	assert.Contains(t, dockerfile, "\nARG TARGETOS\n")
+	assert.Contains(t, dockerfile, "\nARG TARGETARCH\n")
+	assert.Contains(t, dockerfile, "\nARG TARGETVARIANT\n")
+	assertPlatformEnvMapping(t, dockerfile)
+
+	// Module and build caches are kept between builds.
+	assert.Contains(t, dockerfile, "RUN --mount=type=cache,target=/go/pkg/mod \\\n    go mod download\n")
+	assert.Contains(t, dockerfile, "--mount=type=cache,target=/root/.cache/go-build")
+
+	// The platform build args must be declared before they are used.
+	buildPos := strings.Index(dockerfile, "case \"$TARGETARCH\"")
+	require.NotEqual(t, -1, buildPos)
+	for _, arg := range []string{"ARG TARGETOS", "ARG TARGETARCH", "ARG TARGETVARIANT"} {
+		argPos := strings.Index(dockerfile, arg)
+		require.NotEqual(t, -1, argPos, arg)
+		assert.Less(t, argPos, buildPos, arg)
+	}
+}
+
+func TestDockerTemplateBuildKitWithoutCache(t *testing.T) {
+	tmpl, err := template.New("docker").Parse(dockerBuildkitTemplate)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	require.NoError(t, tmpl.Execute(&out, Docker{
+		BaseImage: "scratch", GoRelPath: ".", GoMainFrom: "main.go", ExeFile: "main",
+		Version: "1.24-",
+	}))
+	dockerfile := out.String()
+
+	// Without cache mounts the RUN instructions keep working, only the mount
+	// prefix is dropped.
+	assert.NotContains(t, dockerfile, "--mount=")
+	assert.Contains(t, dockerfile, "RUN \\\n    go mod download\n")
+	assert.Contains(t, dockerfile, "RUN \\\n    set -e; \\\n")
+	assert.Contains(t, dockerfile, "go build -trimpath -ldflags=\"-s -w\" -o /app/main main.go\n")
+}
+
+func TestGenerateDockerfileTemplateSelection(t *testing.T) {
+	originalWd, err := os.Getwd()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, os.Chdir(originalWd))
+	})
+	pathx.RegisterGoctlHome(t.TempDir())
+
+	tests := []struct {
+		name      string
+		buildkit  bool
+		expected  string
+		forbidden []string
+	}{
+		{
+			name:      "classic builder",
+			buildkit:  false,
+			expected:  "FROM golang:1.24-alpine AS builder\n",
+			forbidden: []string{"ARG TARGETARCH", "GOOS=", "--platform=", "--mount=", "# syntax="},
+		},
+		{
+			name:     "buildkit",
+			buildkit: true,
+			expected: "FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.Chdir(dir))
+			t.Cleanup(func() {
+				require.NoError(t, os.Chdir(originalWd))
+			})
+
+			require.NoError(t, generateDockerfile("", "scratch", 0, "1.24-", "", tt.buildkit))
+
+			content, err := os.ReadFile(filepath.Join(dir, dockerfileName))
+			require.NoError(t, err)
+
+			got := string(content)
+			assert.Contains(t, got, tt.expected)
+			for _, forbidden := range tt.forbidden {
+				assert.NotContains(t, got, forbidden)
+			}
+		})
+	}
+}
+
+func TestDockerRevertTemplates(t *testing.T) {
+	pathx.RegisterGoctlHome(t.TempDir())
+	require.NoError(t, GenTemplates())
+
+	dir, err := pathx.GetTemplateDir(category)
+	require.NoError(t, err)
+
+	for _, name := range []string{dockerTemplateFile, dockerBuildkitTemplateFile} {
+		file := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(file, []byte("modified"), 0644))
+		require.NoError(t, RevertTemplate(name))
+
+		content, err := os.ReadFile(file)
+		require.NoError(t, err)
+		assert.Equal(t, templates[name], string(content))
+	}
+
+	assert.Error(t, RevertTemplate("no_such_template.tpl"))
+}
+
+func TestDockerCommandBuildkitFlag(t *testing.T) {
+	flag := Cmd.Flags().Lookup("buildkit")
+	require.NotNil(t, flag)
+	assert.Equal(t, "false", flag.DefValue)
+}
+
+func TestDockerCommandCacheFlags(t *testing.T) {
+	for name, def := range map[string]string{
+		"cache":       "true",
+		"cache-mod":   "/go/pkg/mod",
+		"cache-build": "/root/.cache/go-build",
+	} {
+		flag := Cmd.Flags().Lookup(name)
+		require.NotNil(t, flag, name)
+		assert.Equal(t, def, flag.DefValue, name)
+	}
+}
+
+func TestCacheMounts(t *testing.T) {
+	tests := []struct {
+		name      string
+		cache     bool
+		modDir    string
+		buildDir  string
+		wantMod   string
+		wantBuild string
+	}{
+		{
+			name:      "defaults",
+			cache:     true,
+			modDir:    "/go/pkg/mod",
+			buildDir:  "/root/.cache/go-build",
+			wantMod:   "--mount=type=cache,target=/go/pkg/mod ",
+			wantBuild: "--mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build ",
+		},
+		{
+			name:     "disabled",
+			cache:    false,
+			modDir:   "/go/pkg/mod",
+			buildDir: "/root/.cache/go-build",
+		},
+		{
+			name:      "module cache only",
+			cache:     true,
+			modDir:    "/cache/mod",
+			wantMod:   "--mount=type=cache,target=/cache/mod ",
+			wantBuild: "--mount=type=cache,target=/cache/mod ",
+		},
+		{
+			name:      "build cache only",
+			cache:     true,
+			buildDir:  "/cache/build",
+			wantBuild: "--mount=type=cache,target=/cache/build ",
+		},
+		{
+			name:  "no cache dirs",
+			cache: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			modMount, buildMounts := cacheMounts(tt.cache, tt.modDir, tt.buildDir)
+			assert.Equal(t, tt.wantMod, modMount)
+			assert.Equal(t, tt.wantBuild, buildMounts)
+		})
+	}
 }
