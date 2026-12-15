@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 func TestLockedCallDo(t *testing.T) {
@@ -36,47 +36,49 @@ func TestLockedCallDoErr(t *testing.T) {
 }
 
 func TestLockedCallDoDupSuppress(t *testing.T) {
-	g := NewLockedCalls()
-	c := make(chan string)
-	var calls int
-	fn := func() (any, error) {
-		calls++
-		ret := calls
-		<-c
-		calls--
-		return ret, nil
-	}
-
-	const n = 10
-	var results []int
-	var lock sync.Mutex
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			v, err := g.Do("key", fn)
-			if err != nil {
-				t.Errorf("Do error: %v", err)
-			}
-
-			lock.Lock()
-			results = append(results, v.(int))
-			lock.Unlock()
-			wg.Done()
-		}()
-	}
-	time.Sleep(100 * time.Millisecond) // let goroutines above block
-	for i := 0; i < n; i++ {
-		c <- "bar"
-	}
-	wg.Wait()
-
-	lock.Lock()
-	defer lock.Unlock()
-
-	for _, item := range results {
-		if item != 1 {
-			t.Errorf("number of calls = %d; want 1", item)
+	synctest.Test(t, func(t *testing.T) {
+		g := NewLockedCalls()
+		c := make(chan string)
+		var calls int
+		fn := func() (any, error) {
+			calls++
+			ret := calls
+			<-c
+			calls--
+			return ret, nil
 		}
-	}
+
+		const n = 10
+		var results []int
+		var lock sync.Mutex
+		var wg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func() {
+				v, err := g.Do("key", fn)
+				if err != nil {
+					t.Errorf("Do error: %v", err)
+				}
+
+				lock.Lock()
+				results = append(results, v.(int))
+				lock.Unlock()
+				wg.Done()
+			}()
+		}
+		synctest.Wait()
+		for i := 0; i < n; i++ {
+			c <- "bar"
+		}
+		wg.Wait()
+
+		lock.Lock()
+		defer lock.Unlock()
+
+		for _, item := range results {
+			if item != 1 {
+				t.Errorf("number of calls = %d; want 1", item)
+			}
+		}
+	})
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -157,19 +158,22 @@ func TestReadBytesNotEnough(t *testing.T) {
 }
 
 func TestReadBytesChunks(t *testing.T) {
-	buf := make([]byte, 5)
-	reader, writer := io.Pipe()
+	synctest.Test(t, func(t *testing.T) {
+		buf := make([]byte, 5)
+		reader, writer := io.Pipe()
 
-	go func() {
-		for i := 0; i < 10; i++ {
-			writer.Write([]byte{'a'})
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
+		go func() {
+			defer writer.Close()
+			for range buf {
+				time.Sleep(10 * time.Millisecond)
+				writer.Write([]byte{'a'})
+			}
+		}()
 
-	err := ReadBytes(reader, buf)
-	assert.Nil(t, err)
-	assert.Equal(t, "aaaaa", string(buf))
+		err := ReadBytes(reader, buf)
+		assert.Nil(t, err)
+		assert.Equal(t, "aaaaa", string(buf))
+	})
 }
 
 // eofWithDataReader returns the full payload together with io.EOF on the very

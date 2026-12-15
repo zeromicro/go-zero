@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -25,38 +26,40 @@ func TestNewTimingWheel(t *testing.T) {
 }
 
 func TestTimingWheel_Drain(t *testing.T) {
-	ticker := timex.NewFakeTicker()
-	tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {
-	}, ticker)
-	tw.SetTimer("first", 3, testStep*4)
-	tw.SetTimer("second", 5, testStep*7)
-	tw.SetTimer("third", 7, testStep*7)
-	var keys []string
-	var vals []int
-	var lock sync.Mutex
-	var wg sync.WaitGroup
-	wg.Add(3)
-	tw.Drain(func(key, value any) {
-		lock.Lock()
-		defer lock.Unlock()
-		keys = append(keys, key.(string))
-		vals = append(vals, value.(int))
-		wg.Done()
+	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
+		tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {
+		}, ticker)
+		tw.SetTimer("first", 3, testStep*4)
+		tw.SetTimer("second", 5, testStep*7)
+		tw.SetTimer("third", 7, testStep*7)
+		var keys []string
+		var vals []int
+		var lock sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(3)
+		tw.Drain(func(key, value any) {
+			lock.Lock()
+			defer lock.Unlock()
+			keys = append(keys, key.(string))
+			vals = append(vals, value.(int))
+			wg.Done()
+		})
+		wg.Wait()
+		sort.Strings(keys)
+		sort.Ints(vals)
+		assert.Equal(t, 3, len(keys))
+		assert.EqualValues(t, []string{"first", "second", "third"}, keys)
+		assert.EqualValues(t, []int{3, 5, 7}, vals)
+		var count int
+		tw.Drain(func(key, value any) {
+			count++
+		})
+		synctest.Wait()
+		assert.Equal(t, 0, count)
+		tw.Stop()
+		assert.Equal(t, ErrClosed, tw.Drain(func(key, value any) {}))
 	})
-	wg.Wait()
-	sort.Strings(keys)
-	sort.Ints(vals)
-	assert.Equal(t, 3, len(keys))
-	assert.EqualValues(t, []string{"first", "second", "third"}, keys)
-	assert.EqualValues(t, []int{3, 5, 7}, vals)
-	var count int
-	tw.Drain(func(key, value any) {
-		count++
-	})
-	time.Sleep(time.Millisecond * 100)
-	assert.Equal(t, 0, count)
-	tw.Stop()
-	assert.Equal(t, ErrClosed, tw.Drain(func(key, value any) {}))
 }
 
 func TestTimingWheel_SetTimerAfterDrain(t *testing.T) {
@@ -255,36 +258,37 @@ func TestTimingWheel_SetTimer(t *testing.T) {
 		test := test
 		t.Run(stringx.RandId(), func(t *testing.T) {
 			t.Parallel()
-
-			var count int32
-			ticker := timex.NewFakeTicker()
-			tick := func() {
-				atomic.AddInt32(&count, 1)
-				ticker.Tick()
-				time.Sleep(time.Millisecond)
-			}
-			var actual int32
-			done := make(chan lang.PlaceholderType)
-			tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-				assert.Equal(t, 1, key.(int))
-				assert.Equal(t, 2, value.(int))
-				actual = atomic.LoadInt32(&count)
-				close(done)
-			}, ticker)
-			assert.Nil(t, err)
-			defer tw.Stop()
-
-			tw.SetTimer(1, 2, testStep*test.setAt)
-
-			for {
-				select {
-				case <-done:
-					assert.Equal(t, int32(test.setAt), actual)
-					return
-				default:
-					tick()
+			synctest.Test(t, func(t *testing.T) {
+				var count int32
+				ticker := timex.NewFakeTicker()
+				tick := func() {
+					atomic.AddInt32(&count, 1)
+					ticker.Tick()
+					synctest.Wait()
 				}
-			}
+				var actual int32
+				done := make(chan lang.PlaceholderType)
+				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
+					assert.Equal(t, 1, key.(int))
+					assert.Equal(t, 2, value.(int))
+					actual = atomic.LoadInt32(&count)
+					close(done)
+				}, ticker)
+				assert.Nil(t, err)
+				defer tw.Stop()
+
+				tw.SetTimer(1, 2, testStep*test.setAt)
+
+				for {
+					select {
+					case <-done:
+						assert.Equal(t, int32(test.setAt), actual)
+						return
+					default:
+						tick()
+					}
+				}
+			})
 		})
 	}
 }
@@ -336,35 +340,36 @@ func TestTimingWheel_SetAndMoveThenStart(t *testing.T) {
 		test := test
 		t.Run(stringx.RandId(), func(t *testing.T) {
 			t.Parallel()
-
-			var count int32
-			ticker := timex.NewFakeTicker()
-			tick := func() {
-				atomic.AddInt32(&count, 1)
-				ticker.Tick()
-				time.Sleep(time.Millisecond * 10)
-			}
-			var actual int32
-			done := make(chan lang.PlaceholderType)
-			tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-				actual = atomic.LoadInt32(&count)
-				close(done)
-			}, ticker)
-			assert.Nil(t, err)
-			defer tw.Stop()
-
-			tw.SetTimer(1, 2, testStep*test.setAt)
-			tw.MoveTimer(1, testStep*test.moveAt)
-
-			for {
-				select {
-				case <-done:
-					assert.Equal(t, int32(test.moveAt), actual)
-					return
-				default:
-					tick()
+			synctest.Test(t, func(t *testing.T) {
+				var count int32
+				ticker := timex.NewFakeTicker()
+				tick := func() {
+					atomic.AddInt32(&count, 1)
+					ticker.Tick()
+					synctest.Wait()
 				}
-			}
+				var actual int32
+				done := make(chan lang.PlaceholderType)
+				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
+					actual = atomic.LoadInt32(&count)
+					close(done)
+				}, ticker)
+				assert.Nil(t, err)
+				defer tw.Stop()
+
+				tw.SetTimer(1, 2, testStep*test.setAt)
+				tw.MoveTimer(1, testStep*test.moveAt)
+
+				for {
+					select {
+					case <-done:
+						assert.Equal(t, int32(test.moveAt), actual)
+						return
+					default:
+						tick()
+					}
+				}
+			})
 		})
 	}
 }
@@ -424,36 +429,37 @@ func TestTimingWheel_SetAndMoveTwice(t *testing.T) {
 		test := test
 		t.Run(stringx.RandId(), func(t *testing.T) {
 			t.Parallel()
-
-			var count int32
-			ticker := timex.NewFakeTicker()
-			tick := func() {
-				atomic.AddInt32(&count, 1)
-				ticker.Tick()
-				time.Sleep(time.Millisecond * 10)
-			}
-			var actual int32
-			done := make(chan lang.PlaceholderType)
-			tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-				actual = atomic.LoadInt32(&count)
-				close(done)
-			}, ticker)
-			assert.Nil(t, err)
-			defer tw.Stop()
-
-			tw.SetTimer(1, 2, testStep*test.setAt)
-			tw.MoveTimer(1, testStep*test.moveAt)
-			tw.MoveTimer(1, testStep*test.moveAgainAt)
-
-			for {
-				select {
-				case <-done:
-					assert.Equal(t, int32(test.moveAgainAt), actual)
-					return
-				default:
-					tick()
+			synctest.Test(t, func(t *testing.T) {
+				var count int32
+				ticker := timex.NewFakeTicker()
+				tick := func() {
+					atomic.AddInt32(&count, 1)
+					ticker.Tick()
+					synctest.Wait()
 				}
-			}
+				var actual int32
+				done := make(chan lang.PlaceholderType)
+				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
+					actual = atomic.LoadInt32(&count)
+					close(done)
+				}, ticker)
+				assert.Nil(t, err)
+				defer tw.Stop()
+
+				tw.SetTimer(1, 2, testStep*test.setAt)
+				tw.MoveTimer(1, testStep*test.moveAt)
+				tw.MoveTimer(1, testStep*test.moveAgainAt)
+
+				for {
+					select {
+					case <-done:
+						assert.Equal(t, int32(test.moveAgainAt), actual)
+						return
+					default:
+						tick()
+					}
+				}
+			})
 		})
 	}
 }
@@ -505,38 +511,39 @@ func TestTimingWheel_ElapsedAndSet(t *testing.T) {
 		test := test
 		t.Run(stringx.RandId(), func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var count int32
+				ticker := timex.NewFakeTicker()
+				tick := func() {
+					atomic.AddInt32(&count, 1)
+					ticker.Tick()
+					synctest.Wait()
+				}
+				var actual int32
+				done := make(chan lang.PlaceholderType)
+				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
+					actual = atomic.LoadInt32(&count)
+					close(done)
+				}, ticker)
+				assert.Nil(t, err)
+				defer tw.Stop()
 
-			var count int32
-			ticker := timex.NewFakeTicker()
-			tick := func() {
-				atomic.AddInt32(&count, 1)
-				ticker.Tick()
-				time.Sleep(time.Millisecond * 10)
-			}
-			var actual int32
-			done := make(chan lang.PlaceholderType)
-			tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-				actual = atomic.LoadInt32(&count)
-				close(done)
-			}, ticker)
-			assert.Nil(t, err)
-			defer tw.Stop()
-
-			for i := 0; i < int(test.elapsed); i++ {
-				tick()
-			}
-
-			tw.SetTimer(1, 2, testStep*test.setAt)
-
-			for {
-				select {
-				case <-done:
-					assert.Equal(t, int32(test.elapsed+test.setAt), actual)
-					return
-				default:
+				for i := 0; i < int(test.elapsed); i++ {
 					tick()
 				}
-			}
+
+				tw.SetTimer(1, 2, testStep*test.setAt)
+
+				for {
+					select {
+					case <-done:
+						assert.Equal(t, int32(test.elapsed+test.setAt), actual)
+						return
+					default:
+						tick()
+					}
+				}
+			})
 		})
 	}
 }
@@ -596,104 +603,108 @@ func TestTimingWheel_ElapsedAndSetThenMove(t *testing.T) {
 		test := test
 		t.Run(stringx.RandId(), func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var count int32
+				ticker := timex.NewFakeTicker()
+				tick := func() {
+					atomic.AddInt32(&count, 1)
+					ticker.Tick()
+					synctest.Wait()
+				}
+				var actual int32
+				done := make(chan lang.PlaceholderType)
+				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
+					actual = atomic.LoadInt32(&count)
+					close(done)
+				}, ticker)
+				assert.Nil(t, err)
+				defer tw.Stop()
 
-			var count int32
-			ticker := timex.NewFakeTicker()
-			tick := func() {
-				atomic.AddInt32(&count, 1)
-				ticker.Tick()
-				time.Sleep(time.Millisecond * 10)
-			}
-			var actual int32
-			done := make(chan lang.PlaceholderType)
-			tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-				actual = atomic.LoadInt32(&count)
-				close(done)
-			}, ticker)
-			assert.Nil(t, err)
-			defer tw.Stop()
-
-			for i := 0; i < int(test.elapsed); i++ {
-				tick()
-			}
-
-			tw.SetTimer(1, 2, testStep*test.setAt)
-			tw.MoveTimer(1, testStep*test.moveAt)
-
-			for {
-				select {
-				case <-done:
-					assert.Equal(t, int32(test.elapsed+test.moveAt), actual)
-					return
-				default:
+				for i := 0; i < int(test.elapsed); i++ {
 					tick()
 				}
-			}
+
+				tw.SetTimer(1, 2, testStep*test.setAt)
+				tw.MoveTimer(1, testStep*test.moveAt)
+
+				for {
+					select {
+					case <-done:
+						assert.Equal(t, int32(test.elapsed+test.moveAt), actual)
+						return
+					default:
+						tick()
+					}
+				}
+			})
 		})
 	}
 }
 
 func TestMoveAndRemoveTask(t *testing.T) {
-	ticker := timex.NewFakeTicker()
-	tick := func(v int) {
-		for i := 0; i < v; i++ {
-			ticker.Tick()
+	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
+		tick := func(v int) {
+			for i := 0; i < v; i++ {
+				ticker.Tick()
+			}
 		}
-	}
-	var keys []int
-	tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {
-		assert.Equal(t, "any", k)
-		assert.Equal(t, 3, v.(int))
-		keys = append(keys, v.(int))
-		ticker.Done()
-	}, ticker)
-	defer tw.Stop()
-	tw.SetTimer("any", 3, testStep*8)
-	tick(6)
-	tw.MoveTimer("any", testStep*7)
-	tick(3)
-	tw.RemoveTimer("any")
-	tick(30)
-	time.Sleep(time.Millisecond)
-	assert.Equal(t, 0, len(keys))
+		var keys []int
+		tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {
+			assert.Equal(t, "any", k)
+			assert.Equal(t, 3, v.(int))
+			keys = append(keys, v.(int))
+			ticker.Done()
+		}, ticker)
+		defer tw.Stop()
+		tw.SetTimer("any", 3, testStep*8)
+		tick(6)
+		tw.MoveTimer("any", testStep*7)
+		tick(3)
+		tw.RemoveTimer("any")
+		tick(30)
+		synctest.Wait()
+		assert.Equal(t, 0, len(keys))
+	})
 }
 
 // TestTimingWheel_DrainClosureBug tests the closure capture bug in drainAll
 // Issue: https://github.com/zeromicro/go-zero/issues/5314
 func TestTimingWheel_DrainClosureBug(t *testing.T) {
-	ticker := timex.NewFakeTicker()
-	tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {}, ticker)
-	defer tw.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
+		tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {}, ticker)
+		defer tw.Stop()
 
-	// Set multiple timers with different values
-	for i := 0; i < 10; i++ {
-		tw.SetTimer(i, i*10, testStep*5)
-	}
+		// Set multiple timers with different values
+		for i := 0; i < 10; i++ {
+			tw.SetTimer(i, i*10, testStep*5)
+		}
 
-	// Give time for timers to be set
-	time.Sleep(time.Millisecond * 100)
+		synctest.Wait()
 
-	var mu sync.Mutex
-	received := make(map[int]int)
-	var wg sync.WaitGroup
-	wg.Add(10)
+		var mu sync.Mutex
+		received := make(map[int]int)
+		var wg sync.WaitGroup
+		wg.Add(10)
 
-	tw.Drain(func(key, value any) {
-		mu.Lock()
-		defer mu.Unlock()
-		k := key.(int)
-		v := value.(int)
-		received[k] = v
-		wg.Done()
+		tw.Drain(func(key, value any) {
+			mu.Lock()
+			defer mu.Unlock()
+			k := key.(int)
+			v := value.(int)
+			received[k] = v
+			wg.Done()
+		})
+
+		wg.Wait()
+
+		// Check if all values match their keys
+		for k, v := range received {
+			expected := k * 10
+			assert.Equal(t, expected, v, "key %d should have value %d, got %d", k, expected, v)
+		}
 	})
-
-	wg.Wait()
-
-	// Check if all values match their keys
-	for k, v := range received {
-		expected := k * 10
-		assert.Equal(t, expected, v, "key %d should have value %d, got %d", k, expected, v)
-	}
 }
 
 // TestTimingWheel_RunTasksClosureBug tests the closure capture bug in runTasks

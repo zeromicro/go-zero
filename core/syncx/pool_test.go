@@ -4,6 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -87,18 +88,20 @@ func TestPoolPopFirst(t *testing.T) {
 }
 
 func TestPoolWithMaxAge(t *testing.T) {
-	var value int32
-	stack := NewPool(limit, func() any {
-		return atomic.AddInt32(&value, 1)
-	}, destroy, WithMaxAge(time.Millisecond))
+	synctest.Test(t, func(t *testing.T) {
+		var value int32
+		stack := NewPool(limit, func() any {
+			return atomic.AddInt32(&value, 1)
+		}, destroy, WithMaxAge(time.Millisecond))
 
-	v1 := stack.Get().(int32)
-	// put nil should not matter
-	stack.Put(nil)
-	stack.Put(v1)
-	time.Sleep(time.Millisecond * 10)
-	v2 := stack.Get().(int32)
-	assert.NotEqual(t, v1, v2)
+		v1 := stack.Get().(int32)
+		// put nil should not matter
+		stack.Put(nil)
+		stack.Put(v1)
+		time.Sleep(time.Millisecond * 10)
+		v2 := stack.Get().(int32)
+		assert.NotEqual(t, v1, v2)
+	})
 }
 
 func TestNewPoolPanics(t *testing.T) {
