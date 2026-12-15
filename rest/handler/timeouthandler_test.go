@@ -22,86 +22,96 @@ import (
 
 func TestTimeoutWriteFlushOutput(t *testing.T) {
 	t.Run("flusher", func(t *testing.T) {
-		timeoutHandler := TimeoutHandler(1000 * time.Millisecond)
-		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-			flusher, ok := w.(http.Flusher)
-			if !ok {
-				http.Error(w, "Flushing not supported", http.StatusInternalServerError)
-				return
-			}
+		synctest.Test(t, func(t *testing.T) {
+			timeoutHandler := TimeoutHandler(1000 * time.Millisecond)
+			handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				flusher, ok := w.(http.Flusher)
+				if !ok {
+					http.Error(w, "Flushing not supported", http.StatusInternalServerError)
+					return
+				}
 
-			for i := 1; i <= 5; i++ {
-				fmt.Fprint(w, strconv.Itoa(i)+" cats\n\n")
-				flusher.Flush()
-				time.Sleep(time.Millisecond)
+				for i := 1; i <= 5; i++ {
+					fmt.Fprint(w, strconv.Itoa(i)+" cats\n\n")
+					flusher.Flush()
+					time.Sleep(time.Millisecond)
+				}
+			}))
+			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			scanner := bufio.NewScanner(resp.Body)
+			var cats int
+			for scanner.Scan() {
+				line := scanner.Text()
+				if strings.Contains(line, "cats") {
+					cats++
+				}
 			}
-		}))
-		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-		resp := httptest.NewRecorder()
-		handler.ServeHTTP(resp, req)
-		scanner := bufio.NewScanner(resp.Body)
-		var cats int
-		for scanner.Scan() {
-			line := scanner.Text()
-			if strings.Contains(line, "cats") {
-				cats++
+			if err := scanner.Err(); err != nil {
+				cats = 0
 			}
-		}
-		if err := scanner.Err(); err != nil {
-			cats = 0
-		}
-		assert.Equal(t, 5, cats)
+			assert.Equal(t, 5, cats)
+		})
 	})
 
 	t.Run("writer", func(t *testing.T) {
-		recorder := httptest.NewRecorder()
-		timeoutHandler := TimeoutHandler(1000 * time.Millisecond)
-		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-			flusher, ok := w.(http.Flusher)
-			if !ok {
-				http.Error(w, "Flushing not supported", http.StatusInternalServerError)
-				return
-			}
+		synctest.Test(t, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			timeoutHandler := TimeoutHandler(1000 * time.Millisecond)
+			handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+				flusher, ok := w.(http.Flusher)
+				if !ok {
+					http.Error(w, "Flushing not supported", http.StatusInternalServerError)
+					return
+				}
 
-			for i := 1; i <= 5; i++ {
-				fmt.Fprint(w, strconv.Itoa(i)+" cats\n\n")
-				flusher.Flush()
-				time.Sleep(time.Millisecond)
-				assert.Empty(t, recorder.Body.String())
-			}
-		}))
-		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-		resp := mockedResponseWriter{recorder}
-		handler.ServeHTTP(resp, req)
-		assert.Equal(t, "1 cats\n\n2 cats\n\n3 cats\n\n4 cats\n\n5 cats\n\n",
-			recorder.Body.String())
+				for i := 1; i <= 5; i++ {
+					fmt.Fprint(w, strconv.Itoa(i)+" cats\n\n")
+					flusher.Flush()
+					time.Sleep(time.Millisecond)
+					assert.Empty(t, recorder.Body.String())
+				}
+			}))
+			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+			resp := mockedResponseWriter{recorder}
+			handler.ServeHTTP(resp, req)
+			assert.Equal(t, "1 cats\n\n2 cats\n\n3 cats\n\n4 cats\n\n5 cats\n\n",
+				recorder.Body.String())
+		})
 	})
 }
 
 func TestTimeout(t *testing.T) {
-	timeoutHandler := TimeoutHandler(time.Millisecond)
-	handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(time.Minute)
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		timeoutHandler := TimeoutHandler(time.Millisecond)
+		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-release
+		}))
 
-	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+	})
 }
 
 func TestWithinTimeout(t *testing.T) {
-	timeoutHandler := TimeoutHandler(time.Second)
-	handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(time.Millisecond)
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		timeoutHandler := TimeoutHandler(time.Second)
+		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(time.Millisecond)
+		}))
 
-	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	assert.Equal(t, http.StatusOK, resp.Code)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusOK, resp.Code)
+	})
 }
 
 func TestWithinTimeoutBadCode(t *testing.T) {
@@ -117,34 +127,40 @@ func TestWithinTimeoutBadCode(t *testing.T) {
 }
 
 func TestWithTimeoutTimedout(t *testing.T) {
-	timeoutHandler := TimeoutHandler(time.Millisecond)
-	handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(time.Millisecond * 10)
-		_, err := w.Write([]byte(`foo`))
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		timeoutHandler := TimeoutHandler(time.Millisecond)
+		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-release
+			_, err := w.Write([]byte(`foo`))
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 
-		w.WriteHeader(http.StatusOK)
-	}))
+			w.WriteHeader(http.StatusOK)
+		}))
 
-	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+	})
 }
 
 func TestWithoutTimeout(t *testing.T) {
-	timeoutHandler := TimeoutHandler(0)
-	handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(100 * time.Millisecond)
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		timeoutHandler := TimeoutHandler(0)
+		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(100 * time.Millisecond)
+		}))
 
-	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	assert.Equal(t, http.StatusOK, resp.Code)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusOK, resp.Code)
+	})
 }
 
 func TestTimeoutPanic(t *testing.T) {
@@ -161,33 +177,37 @@ func TestTimeoutPanic(t *testing.T) {
 }
 
 func TestTimeoutSSE(t *testing.T) {
-	timeoutHandler := TimeoutHandler(time.Millisecond)
-	handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(time.Millisecond * 10)
-		r.Header.Set("Content-Type", "text/event-stream")
-		r.Header.Set("Cache-Control", "no-cache")
-		r.Header.Set("Connection", "keep-alive")
-		r.Header.Set("Transfer-Encoding", "chunked")
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		timeoutHandler := TimeoutHandler(time.Millisecond)
+		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(time.Millisecond * 10)
+			r.Header.Set("Content-Type", "text/event-stream")
+			r.Header.Set("Cache-Control", "no-cache")
+			r.Header.Set("Connection", "keep-alive")
+			r.Header.Set("Transfer-Encoding", "chunked")
+		}))
 
-	req := httptest.NewRequest(http.MethodGet, "http://localhost", nil)
-	req.Header.Set(headerAccept, valueSSE)
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	assert.Equal(t, http.StatusOK, resp.Code)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", nil)
+		req.Header.Set(headerAccept, valueSSE)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusOK, resp.Code)
+	})
 }
 
 func TestTimeoutWebsocket(t *testing.T) {
-	timeoutHandler := TimeoutHandler(time.Millisecond)
-	handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(time.Millisecond * 10)
-	}))
+	synctest.Test(t, func(t *testing.T) {
+		timeoutHandler := TimeoutHandler(time.Millisecond)
+		handler := timeoutHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			time.Sleep(time.Millisecond * 10)
+		}))
 
-	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-	req.Header.Set(headerUpgrade, valueWebsocket)
-	resp := httptest.NewRecorder()
-	handler.ServeHTTP(resp, req)
-	assert.Equal(t, http.StatusOK, resp.Code)
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		req.Header.Set(headerUpgrade, valueWebsocket)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		assert.Equal(t, http.StatusOK, resp.Code)
+	})
 }
 
 func TestTimeoutWroteHeaderTwice(t *testing.T) {

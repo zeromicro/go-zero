@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math/rand"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -57,103 +58,113 @@ func TestGoogleBreakerClose(t *testing.T) {
 }
 
 func TestGoogleBreakerOpen(t *testing.T) {
-	b := getGoogleBreaker()
-	markSuccess(b, 10)
-	assert.Nil(t, b.accept())
-	markFailed(b, 100000)
-	time.Sleep(testInterval * 2)
-	verify(t, func() bool {
-		return b.accept() != nil
+	synctest.Test(t, func(t *testing.T) {
+		b := getGoogleBreaker()
+		markSuccess(b, 10)
+		assert.Nil(t, b.accept())
+		markFailed(b, 100000)
+		time.Sleep(testInterval * 2)
+		verify(t, func() bool {
+			return b.accept() != nil
+		})
 	})
 }
 
 func TestGoogleBreakerRecover(t *testing.T) {
-	st := collection.NewRollingWindow[int64, *bucket](func() *bucket {
-		return new(bucket)
-	}, testBuckets*2, testInterval)
-	b := &googleBreaker{
-		stat:     st,
-		k:        k,
-		proba:    mathx.NewProba(),
-		lastPass: syncx.NewAtomicDuration(),
-	}
-	for i := 0; i < testBuckets; i++ {
-		for j := 0; j < 100; j++ {
-			b.stat.Add(1)
+	synctest.Test(t, func(t *testing.T) {
+		st := collection.NewRollingWindow[int64, *bucket](func() *bucket {
+			return new(bucket)
+		}, testBuckets*2, testInterval)
+		b := &googleBreaker{
+			stat:     st,
+			k:        k,
+			proba:    mathx.NewProba(),
+			lastPass: syncx.NewAtomicDuration(),
 		}
-		time.Sleep(testInterval)
-	}
-	for i := 0; i < testBuckets; i++ {
-		for j := 0; j < 100; j++ {
-			b.stat.Add(0)
+		for i := 0; i < testBuckets; i++ {
+			for j := 0; j < 100; j++ {
+				b.stat.Add(1)
+			}
+			time.Sleep(testInterval)
 		}
-		time.Sleep(testInterval)
-	}
-	verify(t, func() bool {
-		return b.accept() == nil
+		for i := 0; i < testBuckets; i++ {
+			for j := 0; j < 100; j++ {
+				b.stat.Add(0)
+			}
+			time.Sleep(testInterval)
+		}
+		verify(t, func() bool {
+			return b.accept() == nil
+		})
 	})
 }
 
 func TestGoogleBreakerFallback(t *testing.T) {
-	b := getGoogleBreaker()
-	markSuccess(b, 1)
-	assert.Nil(t, b.accept())
-	markFailed(b, 10000)
-	time.Sleep(testInterval * 2)
-	verify(t, func() bool {
-		return b.doReq(func() error {
-			return errors.New("any")
-		}, func(err error) error {
-			return nil
-		}, defaultAcceptable) == nil
+	synctest.Test(t, func(t *testing.T) {
+		b := getGoogleBreaker()
+		markSuccess(b, 1)
+		assert.Nil(t, b.accept())
+		markFailed(b, 10000)
+		time.Sleep(testInterval * 2)
+		verify(t, func() bool {
+			return b.doReq(func() error {
+				return errors.New("any")
+			}, func(err error) error {
+				return nil
+			}, defaultAcceptable) == nil
+		})
 	})
 }
 
 func TestGoogleBreakerReject(t *testing.T) {
-	b := getGoogleBreaker()
-	markSuccess(b, 100)
-	assert.Nil(t, b.accept())
-	markFailed(b, 10000)
-	time.Sleep(testInterval)
-	assert.Equal(t, ErrServiceUnavailable, b.doReq(func() error {
-		return ErrServiceUnavailable
-	}, nil, defaultAcceptable))
+	synctest.Test(t, func(t *testing.T) {
+		b := getGoogleBreaker()
+		markSuccess(b, 100)
+		assert.Nil(t, b.accept())
+		markFailed(b, 10000)
+		time.Sleep(testInterval)
+		assert.Equal(t, ErrServiceUnavailable, b.doReq(func() error {
+			return ErrServiceUnavailable
+		}, nil, defaultAcceptable))
+	})
 }
 
 func TestGoogleBreakerMoreFallingBuckets(t *testing.T) {
 	t.Parallel()
 
 	t.Run("more falling buckets", func(t *testing.T) {
-		b := getGoogleBreaker()
+		synctest.Test(t, func(t *testing.T) {
+			b := getGoogleBreaker()
 
-		func() {
-			stopChan := time.After(testInterval * 6)
-			for {
-				time.Sleep(time.Millisecond)
-				select {
-				case <-stopChan:
-					return
-				default:
-					assert.Error(t, b.doReq(func() error {
-						return errors.New("foo")
-					}, func(err error) error {
-						return err
-					}, func(err error) bool {
-						return err == nil
-					}))
+			func() {
+				stopChan := time.After(testInterval * 6)
+				for {
+					time.Sleep(time.Millisecond)
+					select {
+					case <-stopChan:
+						return
+					default:
+						assert.Error(t, b.doReq(func() error {
+							return errors.New("foo")
+						}, func(err error) error {
+							return err
+						}, func(err error) bool {
+							return err == nil
+						}))
+					}
+				}
+			}()
+
+			var count int
+			for i := 0; i < 100; i++ {
+				if errors.Is(b.doReq(func() error {
+					return ErrServiceUnavailable
+				}, nil, defaultAcceptable), ErrServiceUnavailable) {
+					count++
 				}
 			}
-		}()
-
-		var count int
-		for i := 0; i < 100; i++ {
-			if errors.Is(b.doReq(func() error {
-				return ErrServiceUnavailable
-			}, nil, defaultAcceptable), ErrServiceUnavailable) {
-				count++
-			}
-		}
-		assert.True(t, count > 90)
+			assert.True(t, count > 90)
+		})
 	})
 }
 
@@ -216,10 +227,12 @@ func TestGoogleBreakerHalfOpen(t *testing.T) {
 
 func TestGoogleBreakerSelfProtection(t *testing.T) {
 	t.Run("total request < 100", func(t *testing.T) {
-		b := getGoogleBreaker()
-		markFailed(b, 4)
-		time.Sleep(testInterval)
-		assert.Nil(t, b.accept())
+		synctest.Test(t, func(t *testing.T) {
+			b := getGoogleBreaker()
+			markFailed(b, 4)
+			time.Sleep(testInterval)
+			assert.Nil(t, b.accept())
+		})
 	})
 	t.Run("total request > 100, total < 2 * success", func(t *testing.T) {
 		b := getGoogleBreaker()
@@ -234,36 +247,44 @@ func TestGoogleBreakerSelfProtection(t *testing.T) {
 func TestGoogleBreakerHistory(t *testing.T) {
 	sleep := testInterval
 	t.Run("accepts == total", func(t *testing.T) {
-		b := getGoogleBreaker()
-		markSuccessWithDuration(b, 10, sleep/2)
-		result := b.history()
-		assert.Equal(t, int64(10), result.accepts)
-		assert.Equal(t, int64(10), result.total)
+		synctest.Test(t, func(t *testing.T) {
+			b := getGoogleBreaker()
+			markSuccessWithDuration(b, 10, sleep/2)
+			result := b.history()
+			assert.Equal(t, int64(10), result.accepts)
+			assert.Equal(t, int64(10), result.total)
+		})
 	})
 
 	t.Run("fail == total", func(t *testing.T) {
-		b := getGoogleBreaker()
-		markFailedWithDuration(b, 10, sleep/2)
-		result := b.history()
-		assert.Equal(t, int64(0), result.accepts)
-		assert.Equal(t, int64(10), result.total)
+		synctest.Test(t, func(t *testing.T) {
+			b := getGoogleBreaker()
+			markFailedWithDuration(b, 10, sleep/2)
+			result := b.history()
+			assert.Equal(t, int64(0), result.accepts)
+			assert.Equal(t, int64(10), result.total)
+		})
 	})
 
 	t.Run("accepts = 1/2 * total, fail = 1/2 * total", func(t *testing.T) {
-		b := getGoogleBreaker()
-		markFailedWithDuration(b, 5, sleep/2)
-		markSuccessWithDuration(b, 5, sleep/2)
-		result := b.history()
-		assert.Equal(t, int64(5), result.accepts)
-		assert.Equal(t, int64(10), result.total)
+		synctest.Test(t, func(t *testing.T) {
+			b := getGoogleBreaker()
+			markFailedWithDuration(b, 5, sleep/2)
+			markSuccessWithDuration(b, 5, sleep/2)
+			result := b.history()
+			assert.Equal(t, int64(5), result.accepts)
+			assert.Equal(t, int64(10), result.total)
+		})
 	})
 
 	t.Run("auto reset rolling counter", func(t *testing.T) {
-		b := getGoogleBreaker()
-		time.Sleep(testInterval * testBuckets)
-		result := b.history()
-		assert.Equal(t, int64(0), result.accepts)
-		assert.Equal(t, int64(0), result.total)
+		synctest.Test(t, func(t *testing.T) {
+			b := getGoogleBreaker()
+			time.Sleep(testInterval * testBuckets)
+			result := b.history()
+			assert.Equal(t, int64(0), result.accepts)
+			assert.Equal(t, int64(0), result.total)
+		})
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -83,20 +84,21 @@ func TestStmt_exec(t *testing.T) {
 			fn := fn
 			t.Run(test.name, func(t *testing.T) {
 				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					res, err := fn(test.args...)
+					if test.hasError {
+						assert.NotNil(t, err)
+						return
+					}
 
-				res, err := fn(test.args...)
-				if test.hasError {
-					assert.NotNil(t, err)
-					return
-				}
-
-				assert.Nil(t, err)
-				lastInsertId, err := res.LastInsertId()
-				assert.Nil(t, err)
-				assert.Equal(t, test.lastInsertId, lastInsertId)
-				rowsAffected, err := res.RowsAffected()
-				assert.Nil(t, err)
-				assert.Equal(t, test.rowsAffected, rowsAffected)
+					assert.Nil(t, err)
+					lastInsertId, err := res.LastInsertId()
+					assert.Nil(t, err)
+					assert.Equal(t, test.lastInsertId, lastInsertId)
+					rowsAffected, err := res.RowsAffected()
+					assert.Nil(t, err)
+					assert.Equal(t, test.rowsAffected, rowsAffected)
+				})
 			})
 		}
 	}
@@ -163,14 +165,15 @@ func TestStmt_query(t *testing.T) {
 			fn := fn
 			t.Run(test.name, func(t *testing.T) {
 				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					err := fn(test.args...)
+					if test.hasError {
+						assert.NotNil(t, err)
+						return
+					}
 
-				err := fn(test.args...)
-				if test.hasError {
 					assert.NotNil(t, err)
-					return
-				}
-
-				assert.NotNil(t, err)
+				})
 			})
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -44,57 +45,60 @@ func TestRetry(t *testing.T) {
 }
 
 func TestRetryWithTimeout(t *testing.T) {
-	assert.Nil(t, DoWithRetry(func() error {
-		return nil
-	}, WithTimeout(time.Millisecond*500)))
-
-	times1 := 0
-	assert.Nil(t, DoWithRetry(func() error {
-		times1++
-		if times1 == 1 {
-			return errors.New("any ")
-		}
-		time.Sleep(time.Millisecond * 150)
-		return nil
-	}, WithTimeout(time.Millisecond*250)))
-
-	total := defaultRetryTimes
-	times2 := 0
-	assert.Nil(t, DoWithRetry(func() error {
-		times2++
-		if times2 == total {
+	synctest.Test(t, func(t *testing.T) {
+		assert.Nil(t, DoWithRetry(func() error {
 			return nil
-		}
-		time.Sleep(time.Millisecond * 50)
-		return errors.New("any")
-	}, WithTimeout(time.Millisecond*50*(time.Duration(total)+2))))
+		}, WithTimeout(time.Millisecond*500)))
 
-	assert.NotNil(t, DoWithRetry(func() error {
-		return errors.New("any")
-	}, WithTimeout(time.Millisecond*250)))
+		times1 := 0
+		assert.Nil(t, DoWithRetry(func() error {
+			times1++
+			if times1 == 1 {
+				return errors.New("any ")
+			}
+			time.Sleep(time.Millisecond * 150)
+			return nil
+		}, WithTimeout(time.Millisecond*250)))
+
+		total := defaultRetryTimes
+		times2 := 0
+		assert.Nil(t, DoWithRetry(func() error {
+			times2++
+			if times2 == total {
+				return nil
+			}
+			time.Sleep(time.Millisecond * 50)
+			return errors.New("any")
+		}, WithTimeout(time.Millisecond*50*(time.Duration(total)+2))))
+
+		assert.NotNil(t, DoWithRetry(func() error {
+			return errors.New("any")
+		}, WithTimeout(time.Millisecond*250)))
+	})
 }
 
 func TestRetryWithInterval(t *testing.T) {
-	times1 := 0
-	assert.NotNil(t, DoWithRetry(func() error {
-		times1++
-		if times1 == 1 {
-			return errors.New("any")
-		}
-		time.Sleep(time.Millisecond * 150)
-		return nil
-	}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
-
-	times2 := 0
-	assert.NotNil(t, DoWithRetry(func() error {
-		times2++
-		if times2 == 2 {
+	synctest.Test(t, func(t *testing.T) {
+		times1 := 0
+		assert.NotNil(t, DoWithRetry(func() error {
+			times1++
+			if times1 == 1 {
+				return errors.New("any")
+			}
+			time.Sleep(time.Millisecond * 150)
 			return nil
-		}
-		time.Sleep(time.Millisecond * 150)
-		return errors.New("any ")
-	}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
+		}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
 
+		times2 := 0
+		assert.NotNil(t, DoWithRetry(func() error {
+			times2++
+			if times2 == 2 {
+				return nil
+			}
+			time.Sleep(time.Millisecond * 150)
+			return errors.New("any ")
+		}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
+	})
 }
 
 func TestRetryWithWithIgnoreErrors(t *testing.T) {
@@ -117,66 +121,72 @@ func TestRetryWithWithIgnoreErrors(t *testing.T) {
 
 func TestRetryCtx(t *testing.T) {
 	t.Run("with timeout", func(t *testing.T) {
-		assert.NotNil(t, DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
-			if retryCount == 0 {
-				return errors.New("any")
-			}
-			time.Sleep(time.Millisecond * 150)
-			return nil
-		}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
-
-		assert.NotNil(t, DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
-			if retryCount == 1 {
+		synctest.Test(t, func(t *testing.T) {
+			assert.NotNil(t, DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
+				if retryCount == 0 {
+					return errors.New("any")
+				}
+				time.Sleep(time.Millisecond * 150)
 				return nil
-			}
-			time.Sleep(time.Millisecond * 150)
-			return errors.New("any ")
-		}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
+			}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
+
+			assert.NotNil(t, DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
+				if retryCount == 1 {
+					return nil
+				}
+				time.Sleep(time.Millisecond * 150)
+				return errors.New("any ")
+			}, WithTimeout(time.Millisecond*250), WithInterval(time.Millisecond*150)))
+		})
 	})
 
 	t.Run("timeout cancels the ctx passed to fn", func(t *testing.T) {
-		canceled := make(chan bool, 1)
-		err := DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
-			select {
-			case <-ctx.Done():
-				canceled <- true
+		synctest.Test(t, func(t *testing.T) {
+			fnErr := make(chan error, 1)
+			err := DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Second):
+				}
+				fnErr <- ctx.Err()
 				return ctx.Err()
-			case <-time.After(time.Second):
-				canceled <- false
-				return errors.New("any")
-			}
-		}, WithTimeout(time.Millisecond*50))
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.True(t, <-canceled, "fn should see its ctx canceled when the retry timeout passes")
+			}, WithTimeout(time.Millisecond*50))
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.ErrorIs(t, <-fnErr, context.DeadlineExceeded)
+		})
 	})
 
 	t.Run("with deadline exceeded", func(t *testing.T) {
-		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(time.Millisecond*250))
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(time.Millisecond*250))
+			defer cancel()
 
-		var times int
-		assert.Error(t, DoWithRetryCtx(ctx, func(ctx context.Context, retryCount int) error {
-			times++
-			time.Sleep(time.Millisecond * 150)
-			return errors.New("any")
-		}, WithInterval(time.Millisecond*150)))
-		assert.Equal(t, 1, times)
+			var times int
+			assert.Error(t, DoWithRetryCtx(ctx, func(ctx context.Context, retryCount int) error {
+				times++
+				time.Sleep(time.Millisecond * 150)
+				return errors.New("any")
+			}, WithInterval(time.Millisecond*150)))
+			assert.Equal(t, 1, times)
+		})
 	})
 
 	t.Run("with deadline not exceeded", func(t *testing.T) {
-		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(time.Millisecond*250))
-		defer cancel()
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(time.Millisecond*250))
+			defer cancel()
 
-		var times int
-		assert.NoError(t, DoWithRetryCtx(ctx, func(ctx context.Context, retryCount int) error {
-			times++
-			if times == defaultRetryTimes {
-				return nil
-			}
+			var times int
+			assert.NoError(t, DoWithRetryCtx(ctx, func(ctx context.Context, retryCount int) error {
+				times++
+				if times == defaultRetryTimes {
+					return nil
+				}
 
-			time.Sleep(time.Millisecond * 50)
-			return errors.New("any")
-		}))
-		assert.Equal(t, defaultRetryTimes, times)
+				time.Sleep(time.Millisecond * 50)
+				return errors.New("any")
+			}))
+			assert.Equal(t, defaultRetryTimes, times)
+		})
 	})
 }

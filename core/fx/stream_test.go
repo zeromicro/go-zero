@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -90,12 +91,14 @@ func TestCount(t *testing.T) {
 
 func TestDone(t *testing.T) {
 	runCheckedTest(t, func(t *testing.T) {
-		var count int32
-		Just(1, 2, 3).Walk(func(item any, pipe chan<- any) {
-			time.Sleep(time.Millisecond * 100)
-			atomic.AddInt32(&count, int32(item.(int)))
-		}).Done()
-		assert.Equal(t, int32(6), count)
+		synctest.Test(t, func(t *testing.T) {
+			var count int32
+			Just(1, 2, 3).Walk(func(item any, pipe chan<- any) {
+				time.Sleep(time.Millisecond * 100)
+				atomic.AddInt32(&count, int32(item.(int)))
+			}).Done()
+			assert.Equal(t, int32(6), count)
+		})
 	})
 }
 
@@ -310,12 +313,14 @@ func TestMerge(t *testing.T) {
 
 func TestParallelJust(t *testing.T) {
 	runCheckedTest(t, func(t *testing.T) {
-		var count int32
-		Just(1, 2, 3).Parallel(func(item any) {
-			time.Sleep(time.Millisecond * 100)
-			atomic.AddInt32(&count, int32(item.(int)))
-		}, UnlimitedWorkers())
-		assert.Equal(t, int32(6), count)
+		synctest.Test(t, func(t *testing.T) {
+			var count int32
+			Just(1, 2, 3).Parallel(func(item any) {
+				time.Sleep(time.Millisecond * 100)
+				atomic.AddInt32(&count, int32(item.(int)))
+			}, UnlimitedWorkers())
+			assert.Equal(t, int32(6), count)
+		})
 	})
 }
 

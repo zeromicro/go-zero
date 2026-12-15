@@ -51,7 +51,6 @@ func TestImmutableResourceError(t *testing.T) {
 	assert.Equal(t, 1, count)
 
 	r.refreshInterval = 0
-	time.Sleep(time.Millisecond)
 	res, err = r.Get()
 	assert.Nil(t, res)
 	assert.NotNil(t, err)
