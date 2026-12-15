@@ -42,8 +42,7 @@ func DoWithRetryCtx(ctx context.Context, fn func(ctx context.Context, retryCount
 	return retry(ctx, fn, opts...)
 }
 
-func retry(ctx context.Context, fn func(context.Context, int) error,
-	opts ...RetryOption) error {
+func retry(ctx context.Context, fn func(context.Context, int) error, opts ...RetryOption) error {
 	options := newRetryOptions()
 	for _, opt := range opts {
 		opt(options)
