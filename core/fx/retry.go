@@ -27,8 +27,8 @@ type (
 // and performs modification operations, it is best to lock them,
 // otherwise there may be data race issues
 func DoWithRetry(fn func() error, opts ...RetryOption) error {
-	return retry(context.Background(), func(_ context.Context, errChan chan error, retryCount int) {
-		errChan <- fn()
+	return retry(context.Background(), func(context.Context, int) error {
+		return fn()
 	}, opts...)
 }
 
@@ -39,12 +39,10 @@ func DoWithRetry(fn func() error, opts ...RetryOption) error {
 // otherwise there may be data race issues
 func DoWithRetryCtx(ctx context.Context, fn func(ctx context.Context, retryCount int) error,
 	opts ...RetryOption) error {
-	return retry(ctx, func(ctx context.Context, errChan chan error, retryCount int) {
-		errChan <- fn(ctx, retryCount)
-	}, opts...)
+	return retry(ctx, fn, opts...)
 }
 
-func retry(ctx context.Context, fn func(ctx context.Context, errChan chan error, retryCount int),
+func retry(ctx context.Context, fn func(context.Context, int) error,
 	opts ...RetryOption) error {
 	options := newRetryOptions()
 	for _, opt := range opts {
@@ -60,7 +58,9 @@ func retry(ctx context.Context, fn func(ctx context.Context, errChan chan error,
 
 	errChan := make(chan error, 1)
 	for i := 0; i < options.times; i++ {
-		go fn(ctx, errChan, i)
+		go func() {
+			errChan <- fn(ctx, i)
+		}()
 
 		select {
 		case err := <-errChan:
