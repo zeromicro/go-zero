@@ -4,11 +4,15 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -269,6 +273,174 @@ func TestTimeoutFlush(t *testing.T) {
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
 	assert.Equal(t, http.StatusOK, resp.Code)
+}
+
+func TestTimeoutFlushKeepsStatusCode(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		code    int
+		body    string
+	}{
+		{
+			name: "status then flush",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("not found"))
+				w.(http.Flusher).Flush()
+			},
+			code: http.StatusNotFound,
+			body: "not found",
+		},
+		{
+			name: "status, flush, then more body",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte("a"))
+				w.(http.Flusher).Flush()
+				_, _ = w.Write([]byte("b"))
+				w.(http.Flusher).Flush()
+				_, _ = w.Write([]byte("c"))
+			},
+			code: http.StatusBadGateway,
+			body: "abc",
+		},
+		{
+			name: "flush without explicit status",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte("ok"))
+				w.(http.Flusher).Flush()
+			},
+			code: http.StatusOK,
+			body: "ok",
+		},
+		{
+			name: "status set after the first flush is too late",
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				w.(http.Flusher).Flush()
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("late"))
+			},
+			code: http.StatusOK,
+			body: "late",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := TimeoutHandler(time.Minute)(test.handler)
+			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			assert.Equal(t, test.code, resp.Code)
+			assert.Equal(t, test.body, resp.Body.String())
+		})
+	}
+}
+
+func TestTimeoutFlushKeepsStatusCodeOnRealServer(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("upstream failed"))
+		w.(http.Flusher).Flush()
+	}))
+	defer upstream.Close()
+	target, err := url.Parse(upstream.URL)
+	assert.NoError(t, err)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/flush", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte("not found"))
+		w.(http.Flusher).Flush()
+	})
+	mux.Handle("/proxy", httputil.NewSingleHostReverseProxy(target))
+	server := httptest.NewServer(TimeoutHandler(time.Minute)(mux))
+	defer server.Close()
+
+	tests := []struct {
+		path string
+		code int
+		body string
+	}{
+		{path: "/flush", code: http.StatusNotFound, body: "not found"},
+		{path: "/proxy", code: http.StatusBadGateway, body: "upstream failed"},
+	}
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			resp, err := http.Get(server.URL + test.path)
+			assert.NoError(t, err)
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			assert.NoError(t, err)
+			assert.Equal(t, test.code, resp.StatusCode)
+			assert.Equal(t, test.body, string(body))
+		})
+	}
+}
+
+func TestTimeoutFlushAfterTimeout(t *testing.T) {
+	returned := make(chan struct{})
+	flushed := make(chan struct{})
+	handler := TimeoutHandler(time.Millisecond)(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			defer close(flushed)
+			<-returned
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("late"))
+			w.(http.Flusher).Flush()
+		}))
+	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	close(returned)
+	<-flushed
+	assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
+	assert.Equal(t, reason, resp.Body.String())
+	assert.False(t, resp.Flushed)
+}
+
+func TestTimeoutAfterFlush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		returned := make(chan struct{})
+		handler := TimeoutHandler(time.Second)(http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte("partial"))
+				w.(http.Flusher).Flush()
+				<-returned
+				_, err := w.Write([]byte("late"))
+				assert.ErrorIs(t, err, http.ErrHandlerTimeout)
+				w.(http.Flusher).Flush()
+			}))
+		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		close(returned)
+		synctest.Wait()
+		assert.Equal(t, http.StatusPartialContent, resp.Code)
+		assert.Equal(t, "partial", resp.Body.String())
+	})
+}
+
+func TestTimeoutFlushRacesWithTimeout(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		finished := make(chan struct{})
+		handler := TimeoutHandler(time.Millisecond)(http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				defer close(finished)
+				w.WriteHeader(http.StatusAccepted)
+				for j := 0; j < 200; j++ {
+					_, _ = w.Write([]byte("x"))
+					w.(http.Flusher).Flush()
+				}
+			}))
+		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		<-finished
+		assert.Contains(t, []int{http.StatusAccepted, http.StatusServiceUnavailable}, resp.Code)
+	}
 }
 
 func TestTimeoutPusher(t *testing.T) {
