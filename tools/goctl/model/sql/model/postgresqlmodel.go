@@ -42,6 +42,7 @@ type PostgreIndex struct {
 	ColumnName sql.NullString `db:"column_name"`
 	IndexSort  sql.NullInt32  `db:"index_sort"`
 	Predicate  sql.NullString `db:"predicate"`
+	HasExpr    sql.NullBool   `db:"has_expression"`
 }
 
 // NewPostgreSqlModel creates an instance and return
@@ -186,6 +187,14 @@ func (m *PostgreSqlModel) getIndex(schema, table string) (map[string][]*DbIndex,
 
 	index := make(map[string][]*DbIndex)
 	for _, e := range indexes {
+		// Expression index keys (e.g. lower(email)) are recorded in pg_attribute under a
+		// placeholder name that never matches a table column, so the parser silently drops
+		// them and a composite index degenerates into whatever plain columns remain. Skip the
+		// whole index instead of emitting a FindOneByXxx for a partial column set.
+		if e.HasExpr.Bool {
+			continue
+		}
+
 		if e.IsPrimary.Bool {
 			index[e.ColumnName.String] = append(index[e.ColumnName.String], &DbIndex{
 				IndexName:  indexPri,
@@ -218,7 +227,8 @@ func (m *PostgreSqlModel) FindIndex(schema, table string) ([]*PostgreIndex, erro
        C.INDISPRIMARY AS is_primary,
        G.ATTNAME AS column_name,
        G.attnum AS index_sort,
-       pg_get_expr(C.INDPRED, C.INDRELID) AS predicate
+       pg_get_expr(C.INDPRED, C.INDRELID) AS predicate,
+       (C.indexprs IS NOT NULL) AS has_expression
 from PG_AM B
          left join PG_CLASS F on
     B.OID = F.RELAM
