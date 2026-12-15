@@ -107,6 +107,12 @@ func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case <-ctx.Done():
 		tw.mu.Lock()
 		defer tw.mu.Unlock()
+		tw.timedOut = true
+		// Flush already committed the response. A timeout body would corrupt the stream.
+		if tw.flushed {
+			return
+		}
+
 		// there isn't any user-defined middleware before TimeoutHandler,
 		// so we can guarantee that cancellation in biz related code won't come here.
 		httpx.ErrorCtx(r.Context(), w, ctx.Err(), func(w http.ResponseWriter, err error) {
@@ -117,7 +123,6 @@ func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			_, _ = io.WriteString(w, h.errorBody())
 		})
-		tw.timedOut = true
 	}
 }
 

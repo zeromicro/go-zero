@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -379,13 +380,12 @@ func TestTimeoutFlushKeepsStatusCodeOnRealServer(t *testing.T) {
 }
 
 func TestTimeoutFlushAfterTimeout(t *testing.T) {
+	returned := make(chan struct{})
 	flushed := make(chan struct{})
 	handler := TimeoutHandler(time.Millisecond)(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			defer close(flushed)
-			<-r.Context().Done()
-			// give ServeHTTP time to write the timeout response
-			time.Sleep(50 * time.Millisecond)
+			<-returned
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("late"))
 			w.(http.Flusher).Flush()
@@ -393,10 +393,34 @@ func TestTimeoutFlushAfterTimeout(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
+	close(returned)
 	<-flushed
 	assert.Equal(t, http.StatusServiceUnavailable, resp.Code)
 	assert.Equal(t, reason, resp.Body.String())
 	assert.False(t, resp.Flushed)
+}
+
+func TestTimeoutAfterFlush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		returned := make(chan struct{})
+		handler := TimeoutHandler(time.Second)(http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte("partial"))
+				w.(http.Flusher).Flush()
+				<-returned
+				_, err := w.Write([]byte("late"))
+				assert.ErrorIs(t, err, http.ErrHandlerTimeout)
+				w.(http.Flusher).Flush()
+			}))
+		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		close(returned)
+		synctest.Wait()
+		assert.Equal(t, http.StatusPartialContent, resp.Code)
+		assert.Equal(t, "partial", resp.Body.String())
+	})
 }
 
 func TestTimeoutFlushRacesWithTimeout(t *testing.T) {
