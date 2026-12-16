@@ -42,7 +42,7 @@ RUN {{.BuildCacheMounts}}\
         ppc64|ppc64le) export GOPPC64="${TARGETVARIANT:-power8}" ;; \
         riscv64) export GORISCV64="${TARGETVARIANT:-rva20u64}" ;; \
     esac; \
-    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
+    GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
 
 
 FROM {{.BaseImage}}
