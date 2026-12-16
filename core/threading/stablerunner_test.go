@@ -2,6 +2,7 @@ package threading
 
 import (
 	"math/rand"
+	"runtime"
 	"sort"
 	"sync"
 	"testing"
@@ -12,12 +13,13 @@ import (
 
 func TestStableRunner(t *testing.T) {
 	size := bufSize * 2
-	rand.NewSource(time.Now().UnixNano())
+	secondStarted := make(chan struct{})
 	runner := NewStableRunner(func(v int) float64 {
-		if v == 0 {
-			time.Sleep(time.Millisecond * 100)
-		} else {
-			time.Sleep(time.Millisecond * time.Duration(rand.Intn(10)))
+		// Force the first two tasks to overlap when the runner has multiple workers.
+		if v == 1 {
+			close(secondStarted)
+		} else if v == 0 && runtime.NumCPU() > 1 {
+			<-secondStarted
 		}
 		return float64(v) + 0.5
 	})
@@ -37,7 +39,6 @@ func TestStableRunner(t *testing.T) {
 		var err error
 		values[i], err = runner.Get()
 		assert.NoError(t, err)
-		time.Sleep(time.Millisecond)
 	}
 
 	assert.True(t, sort.Float64sAreSorted(values))

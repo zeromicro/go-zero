@@ -2,6 +2,7 @@ package collection
 
 import (
 	"math/rand"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -155,34 +156,28 @@ func TestRollingWindowBucketTimeBoundary(t *testing.T) {
 }
 
 func TestRollingWindowDataRace(t *testing.T) {
-	const size = 3
-	r := NewRollingWindow[float64, *Bucket[float64]](func() *Bucket[float64] {
-		return new(Bucket[float64])
-	}, size, duration)
-	stop := make(chan bool)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				r.Add(float64(rand.Int63()))
+	synctest.Test(t, func(t *testing.T) {
+		const size = 3
+		r := NewRollingWindow[float64, *Bucket[float64]](func() *Bucket[float64] {
+			return new(Bucket[float64])
+		}, size, duration)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for range 10 {
 				time.Sleep(duration / 2)
+				r.Add(float64(rand.Int63()))
 			}
-		}
-	}()
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				r.Reduce(func(b *Bucket[float64]) {})
+		})
+		wg.Go(func() {
+			for range 10 {
+				time.Sleep(duration / 2)
+				for range 100 {
+					r.Reduce(func(b *Bucket[float64]) {})
+				}
 			}
-		}
-	}()
-	time.Sleep(duration * 5)
-	close(stop)
+		})
+		wg.Wait()
+	})
 }
 
 func elapse() {

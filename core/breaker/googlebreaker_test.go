@@ -198,25 +198,25 @@ func TestGoogleBreakerPanic(t *testing.T) {
 }
 
 func TestGoogleBreakerHalfOpen(t *testing.T) {
-	b := getGoogleBreaker()
-	assert.Nil(t, b.accept())
-	t.Run("accept single failed/accept", func(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := getGoogleBreaker()
+		assert.Nil(t, b.accept())
+
 		markFailed(b, 10000)
 		time.Sleep(testInterval * 2)
 		verify(t, func() bool {
 			return b.accept() != nil
 		})
-	})
-	t.Run("accept single failed/allow", func(t *testing.T) {
+
 		markFailed(b, 10000)
 		time.Sleep(testInterval * 2)
 		verify(t, func() bool {
 			_, err := b.allow()
 			return err != nil
 		})
-	})
-	time.Sleep(testInterval * testBuckets)
-	t.Run("accept single succeed", func(t *testing.T) {
+
+		time.Sleep(testInterval * testBuckets)
+
 		assert.Nil(t, b.accept())
 		markSuccess(b, 10000)
 		verify(t, func() bool {

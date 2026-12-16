@@ -1,7 +1,6 @@
 package executors
 
 import (
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/proc"
-	"github.com/zeromicro/go-zero/core/timex"
 )
 
 const threshold = 10
@@ -56,89 +54,63 @@ func TestPeriodicalExecutor_Sync(t *testing.T) {
 }
 
 func TestPeriodicalExecutor_QuitGoroutine(t *testing.T) {
-	ticker := timex.NewFakeTicker()
 	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, nil))
-	exec.newTicker = func(d time.Duration) timex.Ticker {
-		return ticker
-	}
-	routines := runtime.NumGoroutine()
 	exec.Add(1)
-	ticker.Tick()
-	ticker.Wait(time.Millisecond * idleRound * 2)
-	ticker.Tick()
-	ticker.Wait(time.Millisecond * idleRound)
-	assert.Equal(t, routines, runtime.NumGoroutine())
+	assert.Eventually(t, func() bool {
+		var idle bool
+		exec.Sync(func() { idle = !exec.guarded })
+		return idle
+	}, time.Second, time.Millisecond)
 	proc.Shutdown()
 }
 
 func TestPeriodicalExecutor_Bulk(t *testing.T) {
-	ticker := timex.NewFakeTicker()
+	const total = threshold * 10
 	var vals []int
-	// avoid data race
-	var lock sync.Mutex
+	done := make(chan struct{})
 	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, func(tasks any) {
-		t := tasks.([]int)
-		for _, each := range t {
-			lock.Lock()
-			vals = append(vals, each)
-			lock.Unlock()
+		vals = append(vals, tasks.([]int)...)
+		if len(vals) == total {
+			close(done)
 		}
 	}))
-	exec.newTicker = func(d time.Duration) timex.Ticker {
-		return ticker
-	}
-	for i := 0; i < threshold*10; i++ {
-		if i%threshold == 5 {
-			time.Sleep(time.Millisecond * idleRound * 2)
-		}
-		exec.Add(i)
-	}
-	ticker.Tick()
-	ticker.Wait(time.Millisecond * idleRound * 2)
-	ticker.Tick()
-	ticker.Tick()
-	ticker.Wait(time.Millisecond * idleRound)
 	var expect []int
-	for i := 0; i < threshold*10; i++ {
+	for i := 0; i < total; i++ {
+		exec.Add(i)
 		expect = append(expect, i)
 	}
-
-	lock.Lock()
-	assert.EqualValues(t, expect, vals)
-	lock.Unlock()
+	select {
+	case <-done:
+		assert.Equal(t, expect, vals)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the final batch")
+	}
 }
 
 func TestPeriodicalExecutor_Panic(t *testing.T) {
-	// avoid data race
-	var lock sync.Mutex
-	ticker := timex.NewFakeTicker()
-
-	var (
-		executedTasks []int
-		expected      []int
-	)
+	const total = 30
+	var executedTasks, expected []int
+	done := make(chan struct{})
 	executor := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, func(tasks any) {
-		tt := tasks.([]int)
-		lock.Lock()
-		executedTasks = append(executedTasks, tt...)
-		lock.Unlock()
-		if tt[0] == 0 {
+		batch := tasks.([]int)
+		executedTasks = append(executedTasks, batch...)
+		if batch[0] == 0 {
 			panic("test")
 		}
+		if len(executedTasks) == total {
+			close(done)
+		}
 	}))
-	executor.newTicker = func(duration time.Duration) timex.Ticker {
-		return ticker
-	}
-	for i := 0; i < 30; i++ {
+	for i := 0; i < total; i++ {
 		executor.Add(i)
 		expected = append(expected, i)
 	}
-	ticker.Tick()
-	ticker.Tick()
-	time.Sleep(time.Millisecond)
-	lock.Lock()
-	assert.Equal(t, expected, executedTasks)
-	lock.Unlock()
+	select {
+	case <-done:
+		assert.Equal(t, expected, executedTasks)
+	case <-time.After(time.Second):
+		t.Fatal("executor did not finish after panic")
+	}
 }
 
 func TestPeriodicalExecutor_FlushPanic(t *testing.T) {
@@ -167,37 +139,39 @@ func TestPeriodicalExecutor_FlushPanic(t *testing.T) {
 }
 
 func TestPeriodicalExecutor_Wait(t *testing.T) {
-	var lock sync.Mutex
+	const total = 10
+	release := make(chan struct{})
+	var count atomic.Int32
 	executor := NewBulkExecutor(func(tasks []any) {
-		lock.Lock()
-		defer lock.Unlock()
-		time.Sleep(10 * time.Millisecond)
+		if tasks[0] == total-1 {
+			<-release
+		}
+		count.Add(1)
 	}, WithBulkTasks(1), WithBulkInterval(time.Second))
-	for i := 0; i < 10; i++ {
-		executor.Add(1)
+	for i := 0; i < total; i++ {
+		assert.NoError(t, executor.Add(i))
 	}
+
+	// Flush cannot complete the last batch, which is already in flight.
 	executor.Flush()
+	assert.Equal(t, int32(total-1), count.Load())
+	close(release)
 	executor.Wait()
+	assert.Equal(t, int32(total), count.Load())
 }
 
 func TestPeriodicalExecutor_WaitFast(t *testing.T) {
 	const total = 3
-	var cnt int
-	var lock sync.Mutex
+	var count atomic.Int32
 	executor := NewBulkExecutor(func(tasks []any) {
-		defer func() {
-			cnt++
-		}()
-		lock.Lock()
-		defer lock.Unlock()
-		time.Sleep(10 * time.Millisecond)
+		count.Add(1)
 	}, WithBulkTasks(1), WithBulkInterval(10*time.Millisecond))
 	for i := 0; i < total; i++ {
-		executor.Add(2)
+		assert.NoError(t, executor.Add(2))
 	}
 	executor.Flush()
 	executor.Wait()
-	assert.Equal(t, total, cnt)
+	assert.Equal(t, int32(total), count.Load())
 }
 
 func TestPeriodicalExecutor_Deadlock(t *testing.T) {
