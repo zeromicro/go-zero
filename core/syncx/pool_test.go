@@ -1,77 +1,40 @@
 package syncx
 
 import (
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/zeromicro/go-zero/core/lang"
 )
 
 const limit = 10
 
 func TestPoolGet(t *testing.T) {
-	stack := NewPool(limit, create, destroy)
-	ch := make(chan lang.PlaceholderType)
-
-	for i := 0; i < limit; i++ {
-		var fail AtomicBool
-		go func() {
-			v := stack.Get()
-			if v.(int) != 1 {
-				fail.Set(true)
-			}
-			ch <- lang.Placeholder
-		}()
-
-		select {
-		case <-ch:
-		case <-time.After(time.Second):
-			t.Fail()
+	synctest.Test(t, func(t *testing.T) {
+		stack := NewPool(limit, create, destroy)
+		for range limit {
+			go func() { assert.Equal(t, 1, stack.Get()) }()
 		}
-
-		if fail.True() {
-			t.Fatal("unmatch value")
-		}
-	}
+		synctest.Wait()
+	})
 }
 
 func TestPoolPopTooMany(t *testing.T) {
-	stack := NewPool(limit, create, destroy)
-	ch := make(chan lang.PlaceholderType, 1)
-
-	for i := 0; i < limit; i++ {
-		var wait sync.WaitGroup
-		wait.Add(1)
-		go func() {
+	synctest.Test(t, func(t *testing.T) {
+		stack := NewPool(limit, create, destroy)
+		for range limit {
 			stack.Get()
-			ch <- lang.Placeholder
-			wait.Done()
-		}()
-
-		wait.Wait()
-		select {
-		case <-ch:
-		default:
-			t.Fail()
 		}
-	}
-
-	var waitGroup, pushWait sync.WaitGroup
-	waitGroup.Add(1)
-	pushWait.Add(1)
-	go func() {
-		pushWait.Done()
-		stack.Get()
-		waitGroup.Done()
-	}()
-
-	pushWait.Wait()
-	stack.Put(1)
-	waitGroup.Wait()
+		var got any
+		go func() { got = stack.Get() }()
+		synctest.Wait()
+		assert.Nil(t, got)
+		stack.Put(42)
+		synctest.Wait()
+		assert.Equal(t, 42, got)
+	})
 }
 
 func TestPoolPopFirst(t *testing.T) {
