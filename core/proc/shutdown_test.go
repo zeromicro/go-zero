@@ -3,7 +3,10 @@
 package proc
 
 import (
+	"os"
+	"os/exec"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -135,6 +138,31 @@ func TestSetup(t *testing.T) {
 		assert.Equal(t, defaultWaitTime, waitTime)
 		shutdownLock.Unlock()
 	})
+}
+
+func TestGracefulStopAfterSetup(t *testing.T) {
+	if os.Getenv("GO_ZERO_GRACEFUL_STOP") == "1" {
+		Setup(ShutdownConf{
+			WrapUpTime: time.Millisecond,
+			WaitTime:   time.Millisecond * 10,
+		})
+		// wait for the signal goroutine started in init to call signal.Notify
+		time.Sleep(time.Millisecond * 100)
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
+		time.Sleep(time.Minute)
+		return
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGracefulStopAfterSetup$")
+	cmd.Env = append(os.Environ(), "GO_ZERO_GRACEFUL_STOP=1", "GORACE=halt_on_error=1")
+	out, err := cmd.CombinedOutput()
+
+	var exitErr *exec.ExitError
+	if assert.ErrorAs(t, err, &exitErr, string(out)) {
+		status := exitErr.Sys().(syscall.WaitStatus)
+		assert.True(t, status.Signaled(), string(out))
+		assert.Equal(t, syscall.SIGTERM, status.Signal())
+	}
 }
 
 func restoreSettings() {
