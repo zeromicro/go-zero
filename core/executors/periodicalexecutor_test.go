@@ -13,16 +13,12 @@ import (
 const threshold = 10
 
 type container struct {
-	interval time.Duration
-	tasks    []int
-	execute  func(tasks any)
+	tasks   []int
+	execute func(tasks any)
 }
 
-func newContainer(interval time.Duration, execute func(tasks any)) *container {
-	return &container{
-		interval: interval,
-		execute:  execute,
-	}
+func newContainer(execute func(tasks any)) *container {
+	return &container{execute: execute}
 }
 
 func (c *container) AddTask(task any) bool {
@@ -33,8 +29,6 @@ func (c *container) AddTask(task any) bool {
 func (c *container) Execute(tasks any) {
 	if c.execute != nil {
 		c.execute(tasks)
-	} else {
-		time.Sleep(c.interval)
 	}
 }
 
@@ -46,7 +40,7 @@ func (c *container) RemoveAll() any {
 
 func TestPeriodicalExecutor_Sync(t *testing.T) {
 	var done int32
-	exec := NewPeriodicalExecutor(time.Second, newContainer(time.Millisecond*500, nil))
+	exec := NewPeriodicalExecutor(time.Second, newContainer(nil))
 	exec.Sync(func() {
 		atomic.AddInt32(&done, 1)
 	})
@@ -54,7 +48,7 @@ func TestPeriodicalExecutor_Sync(t *testing.T) {
 }
 
 func TestPeriodicalExecutor_QuitGoroutine(t *testing.T) {
-	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, nil))
+	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(nil))
 	exec.Add(1)
 	assert.Eventually(t, func() bool {
 		var idle bool
@@ -68,7 +62,7 @@ func TestPeriodicalExecutor_Bulk(t *testing.T) {
 	const total = threshold * 10
 	var vals []int
 	done := make(chan struct{})
-	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, func(tasks any) {
+	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(func(tasks any) {
 		vals = append(vals, tasks.([]int)...)
 		if len(vals) == total {
 			close(done)
@@ -91,7 +85,7 @@ func TestPeriodicalExecutor_Panic(t *testing.T) {
 	const total = 30
 	var executedTasks, expected []int
 	done := make(chan struct{})
-	executor := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, func(tasks any) {
+	executor := NewPeriodicalExecutor(time.Millisecond, newContainer(func(tasks any) {
 		batch := tasks.([]int)
 		executedTasks = append(executedTasks, batch...)
 		if batch[0] == 0 {
@@ -119,7 +113,7 @@ func TestPeriodicalExecutor_FlushPanic(t *testing.T) {
 		expected      []int
 		lock          sync.Mutex
 	)
-	executor := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, func(tasks any) {
+	executor := NewPeriodicalExecutor(time.Millisecond, newContainer(func(tasks any) {
 		tt := tasks.([]int)
 		lock.Lock()
 		executedTasks = append(executedTasks, tt...)
@@ -183,7 +177,7 @@ func TestPeriodicalExecutor_Deadlock(t *testing.T) {
 }
 
 func TestPeriodicalExecutor_hasTasks(t *testing.T) {
-	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(time.Millisecond, nil))
+	exec := NewPeriodicalExecutor(time.Millisecond, newContainer(nil))
 	assert.False(t, exec.hasTasks(nil))
 	assert.True(t, exec.hasTasks(1))
 }
@@ -192,7 +186,9 @@ func TestPeriodicalExecutor_hasTasks(t *testing.T) {
 func BenchmarkExecutor(b *testing.B) {
 	b.ReportAllocs()
 
-	executor := NewPeriodicalExecutor(time.Second, newContainer(time.Millisecond*500, nil))
+	executor := NewPeriodicalExecutor(time.Second, newContainer(func(any) {
+		time.Sleep(500 * time.Millisecond)
+	}))
 	for i := 0; i < b.N; i++ {
 		executor.Add(1)
 	}

@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -18,28 +17,20 @@ import (
 )
 
 func TestBuffer(t *testing.T) {
-	runCheckedTest(t, func(t *testing.T) {
-		const N = 5
-		var count int32
-		var wait sync.WaitGroup
-		wait.Add(1)
+	defer goleak.VerifyNone(t)
+	synctest.Test(t, func(t *testing.T) {
+		const n = 5
+		var count int
 		From(func(source chan<- any) {
-			ticker := time.NewTicker(10 * time.Millisecond)
-			defer ticker.Stop()
-
-			for i := 0; i < 2*N; i++ {
-				select {
-				case source <- i:
-					atomic.AddInt32(&count, 1)
-				case <-ticker.C:
-					wait.Done()
-					return
-				}
+			for i := range 2 * n {
+				source <- i
+				count++
 			}
-		}).Buffer(N).ForAll(func(pipe <-chan any) {
-			wait.Wait()
-			// why N+1, because take one more to wait for sending into the channel
-			assert.Equal(t, int32(N+1), atomic.LoadInt32(&count))
+		}).Buffer(n).ForAll(func(pipe <-chan any) {
+			synctest.Wait()
+			// The buffer is full and one more item is waiting to be forwarded.
+			assert.Equal(t, n, len(pipe))
+			assert.Equal(t, n+1, count)
 		})
 	})
 }
@@ -227,14 +218,11 @@ func TestHeadMore(t *testing.T) {
 }
 
 func TestLast(t *testing.T) {
-	runCheckedTest(t, func(t *testing.T) {
-		goroutines := runtime.NumGoroutine()
+	defer goleak.VerifyNone(t)
+	synctest.Test(t, func(t *testing.T) {
 		assert.Nil(t, Just().Last())
 		assert.Equal(t, "foo", Just("foo").Last())
 		assert.Equal(t, "bar", Just("foo", "bar").Last())
-		// let scheduler schedule first
-		runtime.Gosched()
-		assert.Equal(t, goroutines, runtime.NumGoroutine())
 	})
 }
 
