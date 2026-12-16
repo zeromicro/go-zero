@@ -8,6 +8,10 @@ on:
   pull_request:
     branches: [ master ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test-rpc-generation:
     name: RPC generation
@@ -18,14 +22,28 @@ jobs:
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Check for goctl changes
+        if: github.event_name == 'pull_request'
+        id: changes
+        working-directory: .
+        run: |
+          # Compare the PR merge commit with its base. Run tests if the diff fails.
+          if git diff --quiet HEAD^1 HEAD -- tools/goctl .github/workflows/go.yml go.work go.work.sum; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Go
+        if: steps.changes.outputs.skip != 'true'
         uses: actions/setup-go@v7
         with:
           go-version-file: tools/goctl/go.mod
           cache-dependency-path: tools/goctl/go.sum
 
       - name: Install protoc and Go plugins
+        if: steps.changes.outputs.skip != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler
@@ -34,6 +52,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Test RPC generation
+        if: steps.changes.outputs.skip != 'true'
         run: go test -race ./rpc/...
 
   test-linux:
@@ -54,19 +73,10 @@ jobs:
           cache: true
         id: go
 
-      - name: Get dependencies
-        run: |
-          go get -v -t -d ./...
-
       - name: Lint
         run: |
-          go vet -stdmethods=false $(go list ./...)
-
-          go mod tidy
-          if ! test -z "$(git status --porcelain)"; then
-            echo "Please run 'go mod tidy'"
-            exit 1
-          fi
+          go mod tidy -diff
+          go vet -stdmethods=false ./...
 
       - name: Test
         run: go test -race -coverprofile=coverage.txt -covermode=atomic ./...
