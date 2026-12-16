@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -14,7 +13,6 @@ func TestMetricsInterceptor(t *testing.T) {
 	logx.Disable()
 
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer svr.Close()
@@ -25,7 +23,10 @@ func TestMetricsInterceptor(t *testing.T) {
 	interceptor := MetricsInterceptor("test", nil)
 	req, handler := interceptor(req)
 	resp, err := http.DefaultClient.Do(req)
-	assert.NotNil(t, resp)
-	assert.Nil(t, err)
+	if !assert.NoError(t, err) {
+		return
+	}
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	handler(resp, err)
 }

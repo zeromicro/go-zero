@@ -621,7 +621,7 @@ func TestMapReduceWithContext(t *testing.T) {
 			cancel()
 		}
 		writer.Write(i)
-		time.Sleep(time.Millisecond)
+		<-ctx.Done()
 	}, func(pipe <-chan int, cancel func(error)) {
 		for item := range pipe {
 			i := item

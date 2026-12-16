@@ -21,23 +21,29 @@ func TestSqlxMetric(t *testing.T) {
 	cfg.Port = 6480
 	server := devserver.NewServer(cfg)
 	server.StartAsync(cfg)
-	time.Sleep(time.Second)
 
 	metricReqDur.Observe(8, "test-cmd")
 	metricReqErr.Inc("test-cmd", "internal-error")
 	metricSlowCount.Inc("test-cmd")
 
 	url := "http://127.0.0.1:6480/metrics"
-	resp, err := http.Get(url)
-	assert.Nil(t, err)
-	defer resp.Body.Close()
-	s, err := io.ReadAll(resp.Body)
-	assert.Nil(t, err)
-	content := string(s)
-	assert.Contains(t, content, "sql_client_requests_duration_ms_sum{command=\"test-cmd\"} 8\n")
-	assert.Contains(t, content, "sql_client_requests_duration_ms_count{command=\"test-cmd\"} 1\n")
-	assert.Contains(t, content, "sql_client_requests_error_total{command=\"test-cmd\",error=\"internal-error\"} 1\n")
-	assert.Contains(t, content, "sql_client_requests_slow_total{command=\"test-cmd\"} 1\n")
+	client := &http.Client{Timeout: time.Second}
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		resp, err := client.Get(url)
+		if !assert.NoError(c, err) {
+			return
+		}
+		defer resp.Body.Close()
+		s, err := io.ReadAll(resp.Body)
+		if !assert.NoError(c, err) {
+			return
+		}
+		content := string(s)
+		assert.Contains(c, content, "sql_client_requests_duration_ms_sum{command=\"test-cmd\"} 8\n")
+		assert.Contains(c, content, "sql_client_requests_duration_ms_count{command=\"test-cmd\"} 1\n")
+		assert.Contains(c, content, "sql_client_requests_error_total{command=\"test-cmd\",error=\"internal-error\"} 1\n")
+		assert.Contains(c, content, "sql_client_requests_slow_total{command=\"test-cmd\"} 1\n")
+	}, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestMetricCollector(t *testing.T) {

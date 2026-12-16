@@ -2,17 +2,19 @@ package timex
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestRelativeTime(t *testing.T) {
-	time.Sleep(time.Millisecond)
-	now := Now()
-	assert.True(t, now > 0)
-	time.Sleep(time.Millisecond)
-	assert.True(t, Since(now) > 0)
+	assert.Positive(t, Now())
+	synctest.Test(t, func(t *testing.T) {
+		now := Now()
+		time.Sleep(time.Millisecond)
+		assert.Equal(t, time.Millisecond, Since(now))
+	})
 }
 
 func BenchmarkTimeSince(b *testing.B) {

@@ -3,6 +3,7 @@ package profiling
 import (
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/grafana/pyroscope-go"
@@ -48,11 +49,12 @@ func TestStart(t *testing.T) {
 			ProfilingDuration: time.Millisecond * 10,
 			CpuThreshold:      0,
 		}
-		var done = make(chan struct{})
-		go startPyroscope(c, done)
-
-		time.Sleep(time.Millisecond * 50)
-		close(done)
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			go startPyroscope(c, done)
+			time.Sleep(5 * c.ProfilingDuration)
+			close(done)
+		})
 
 		assert.True(t, mp.started.True())
 		assert.True(t, mp.stopped.True())
@@ -71,11 +73,12 @@ func TestStart(t *testing.T) {
 			ProfilingDuration: time.Millisecond * 10,
 			CpuThreshold:      900,
 		}
-		var done = make(chan struct{})
-		go startPyroscope(c, done)
-
-		time.Sleep(time.Millisecond * 50)
-		close(done)
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			go startPyroscope(c, done)
+			time.Sleep(5 * c.ProfilingDuration)
+			close(done)
+		})
 
 		assert.False(t, mp.started.True())
 	})
@@ -95,11 +98,12 @@ func TestStart(t *testing.T) {
 			ProfilingDuration: time.Millisecond * 10,
 			CpuThreshold:      0,
 		}
-		var done = make(chan struct{})
-		go startPyroscope(c, done)
-
-		time.Sleep(time.Millisecond * 50)
-		close(done)
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			go startPyroscope(c, done)
+			time.Sleep(5 * c.ProfilingDuration)
+			close(done)
+		})
 
 		assert.False(t, mp.started.True())
 		assert.False(t, mp.stopped.True())
