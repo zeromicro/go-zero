@@ -40,12 +40,11 @@ func BenchmarkTreeSearch(b *testing.B) {
 	bench("Fallback", "/users/me/edit", "/users/:id/edit", "/users/me/show", "/users/:id/edit")
 	bench("MixedMiss", "/users/me/x", "", "/users/me/show", "/users/:id/edit")
 
-	// Distinct suffixes ensure that only one named branch can match.
+	// Both misses visit all named branches regardless of map iteration order.
 	named := make([]string, 32)
 	for i := range named {
 		named[i] = fmt.Sprintf("/:id%d/end%d", i, i)
 	}
-	bench("Named32/Hit", "/abc/end3", named[3], named...)
 	bench("Named32/Miss", "/abc/xyz", "", named...)
 	bench("Named32/ShortPath", "/abc", "", named...)
 
