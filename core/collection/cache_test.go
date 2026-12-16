@@ -253,28 +253,30 @@ func TestCacheWithLruDel(t *testing.T) {
 }
 
 func BenchmarkCache(b *testing.B) {
-	cache, err := NewCache(time.Second*5, WithLimit(100000))
+	const size = 10000
+	cache, err := NewCache(time.Hour, WithLimit(size))
 	if err != nil {
 		b.Fatal(err)
 	}
+	b.Cleanup(cache.timingWheel.Stop)
 
-	for i := 0; i < 10000; i++ {
-		for j := 0; j < 10; j++ {
-			index := strconv.Itoa(i*10000 + j)
-			cache.Set("key:"+index, "value:"+index)
-		}
+	keys := make([]string, size)
+	for i := range keys {
+		keys[i] = "key:" + strconv.Itoa(i)
+		cache.Set(keys[i], i)
 	}
 
-	time.Sleep(time.Second * 5)
-
+	// Measure one cache hit per iteration, updating every hundredth entry.
+	b.ReportAllocs()
+	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
+		i := 0
 		for pb.Next() {
-			for i := 0; i < b.N; i++ {
-				index := strconv.Itoa(i % 10000)
-				cache.Get("key:" + index)
-				if i%100 == 0 {
-					cache.Set("key1:"+index, "value1:"+index)
-				}
+			key := keys[i%size]
+			cache.Get(key)
+			i++
+			if i%100 == 0 {
+				cache.Set(key, i)
 			}
 		}
 	})

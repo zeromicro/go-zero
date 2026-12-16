@@ -19,8 +19,7 @@ func init() {
 }
 
 func TestTokenLimit_WithCtx(t *testing.T) {
-	s, err := miniredis.Run()
-	assert.Nil(t, err)
+	s := miniredis.RunT(t)
 
 	const (
 		total = 100
@@ -28,7 +27,6 @@ func TestTokenLimit_WithCtx(t *testing.T) {
 		burst = 10
 	)
 	l := NewTokenLimiter(rate, burst, redis.New(s.Addr()), "tokenlimit")
-	defer s.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	ok := l.AllowCtx(ctx)
@@ -43,12 +41,11 @@ func TestTokenLimit_WithCtx(t *testing.T) {
 }
 
 func TestTokenLimit_Rescue(t *testing.T) {
-	s, err := miniredis.Run()
-	assert.Nil(t, err)
+	s := miniredis.RunT(t)
 
 	const rate, burst = 5, 10
 	l := NewTokenLimiter(rate, burst, redis.New(s.Addr()), "tokenlimit")
-	s.Close()
+	s.SetError("ERR unavailable")
 
 	// Consume the local burst and verify refill while Redis is unavailable.
 	now := time.Now()
@@ -58,8 +55,7 @@ func TestTokenLimit_Rescue(t *testing.T) {
 	assert.True(t, l.AllowN(now.Add(time.Second), rate))
 	assert.False(t, l.AllowN(now.Add(time.Second), 1))
 
-	require.NoError(t, s.Restart())
-	defer s.Close()
+	s.SetError("")
 	require.Eventually(t, func() bool {
 		return atomic.LoadUint32(&l.redisAlive) == 1
 	}, 3*time.Second, 10*time.Millisecond)

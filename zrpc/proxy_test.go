@@ -3,9 +3,12 @@ package zrpc
 import (
 	"context"
 	"fmt"
+	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/internal/mock"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -38,29 +41,27 @@ func TestProxy(t *testing.T) {
 	}
 
 	proxy := NewProxy("foo", WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithContextDialer(dialer())))
+		WithDialOption(grpc.WithContextDialer(dialer(t))))
+	conn, err := proxy.TakeConn(context.Background())
+	require.NoError(t, err)
+	defer conn.Close()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn, err := proxy.TakeConn(context.Background())
-			assert.Nil(t, err)
+			cached, err := proxy.TakeConn(context.Background())
+			require.NoError(t, err)
+			assert.Same(t, conn, cached)
 			cli := mock.NewDepositServiceClient(conn)
 			request := &mock.DepositRequest{Amount: tt.amount}
 			response, err := cli.Deposit(context.Background(), request)
-			if response != nil {
-				assert.True(t, len(response.String()) > 0)
-				if response.GetOk() != tt.res.GetOk() {
-					t.Error("response: expected", tt.res.GetOk(), "received", response.GetOk())
-				}
+			assert.Equal(t, tt.errCode, status.Code(err))
+			if tt.errMsg != "" {
+				assert.Equal(t, tt.errMsg, status.Convert(err).Message())
 			}
-			if err != nil {
-				if e, ok := status.FromError(err); ok {
-					if e.Code() != tt.errCode {
-						t.Error("error code: expected", codes.InvalidArgument, "received", e.Code())
-					}
-					if e.Message() != tt.errMsg {
-						t.Error("error message: expected", tt.errMsg, "received", e.Message())
-					}
-				}
+			if tt.res == nil {
+				assert.Nil(t, response)
+			} else {
+				require.NotNil(t, response)
+				assert.Equal(t, tt.res.GetOk(), response.GetOk())
 			}
 		})
 	}
@@ -68,7 +69,12 @@ func TestProxy(t *testing.T) {
 
 func TestRpcProxy_TakeConnNewClientFailed(t *testing.T) {
 	proxy := NewProxy("foo", WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithBlock()))
+		WithDialOption(grpc.WithBlock()),
+		WithDialOption(grpc.WithTimeout(10*time.Millisecond)),
+		WithDialOption(grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})))
 	_, err := proxy.TakeConn(context.Background())
-	assert.NotNil(t, err)
+	assert.ErrorContains(t, err, context.DeadlineExceeded.Error())
 }
