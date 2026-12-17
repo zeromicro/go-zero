@@ -25,8 +25,7 @@ func BenchmarkOnce(b *testing.B) {
 		v++
 	})
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		add()
 	}
 	assert.Equal(b, 1, v)

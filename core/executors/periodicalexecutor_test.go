@@ -189,7 +189,7 @@ func BenchmarkExecutor(b *testing.B) {
 	executor := NewPeriodicalExecutor(time.Second, newContainer(func(any) {
 		time.Sleep(500 * time.Millisecond)
 	}))
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		executor.Add(1)
 	}
 }

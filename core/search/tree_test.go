@@ -226,7 +226,7 @@ func BenchmarkSearchTree(b *testing.B) {
 		tree.Add(val, i)
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		tree.Search(query)
 	}
 }

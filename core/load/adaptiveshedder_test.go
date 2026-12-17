@@ -235,8 +235,7 @@ func BenchmarkAdaptiveShedder_Allow(b *testing.B) {
 			}
 		}
 
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			p, err := shedder.Allow()
 			if err == nil {
 				p.Pass()
@@ -273,7 +272,7 @@ func BenchmarkMaxFlight(b *testing.B) {
 		droppedRecently: syncx.NewAtomicBool(),
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = shedder.maxFlight()
 	}
 }

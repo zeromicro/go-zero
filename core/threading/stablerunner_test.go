@@ -85,7 +85,7 @@ func BenchmarkStableRunner(b *testing.B) {
 		return float64(v) + 0.5
 	})
 
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		_ = runner.Push(i)
 		_, _ = runner.Get()
 	}

@@ -51,9 +51,7 @@ func BenchmarkRingAdd(b *testing.B) {
 	ring := NewRing(500)
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			for i := 0; i < b.N; i++ {
-				ring.Add(i)
-			}
+			ring.Add(1)
 		}
 	})
 }

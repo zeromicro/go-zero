@@ -6242,7 +6242,7 @@ func TestUnmarshalFromEnvInt(t *testing.T) {
 }
 
 func BenchmarkDefaultValue(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var a struct {
 			Ints []int    `json:"ints,default=[1,2,3]"`
 			Strs []string `json:"strs,default=[foo,bar,baz]"`
@@ -6262,7 +6262,7 @@ func BenchmarkUnmarshalString(b *testing.B) {
 		"value": "first",
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var in inner
 		if err := UnmarshalKey(m, &in); err != nil {
 			b.Fatal(err)
@@ -6282,7 +6282,7 @@ func BenchmarkUnmarshalStruct(b *testing.B) {
 		},
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var v struct {
 			Ids []struct {
 				First  int
@@ -6307,7 +6307,7 @@ func BenchmarkMapToStruct(b *testing.B) {
 		Name  string
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var an anonymous
 		if valid, ok := data["valid"]; ok {
 			an.Valid = valid == "1"
@@ -6335,7 +6335,7 @@ func BenchmarkUnmarshal(b *testing.B) {
 		Name  string `key:"name"`
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var an anonymous
 		UnmarshalKey(data, &an)
 	}

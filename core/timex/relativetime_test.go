@@ -20,7 +20,7 @@ func TestRelativeTime(t *testing.T) {
 func BenchmarkTimeSince(b *testing.B) {
 	b.ReportAllocs()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = time.Since(time.Now())
 	}
 }
@@ -28,7 +28,7 @@ func BenchmarkTimeSince(b *testing.B) {
 func BenchmarkTimexSince(b *testing.B) {
 	b.ReportAllocs()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = Since(Now())
 	}
 }

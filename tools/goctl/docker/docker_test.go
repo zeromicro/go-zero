@@ -34,15 +34,8 @@ func TestDockerCommand_EtcDirResolution(t *testing.T) {
 	
 	// Test: etc directory should be found relative to Go file, not CWD
 	t.Run("etc directory resolved relative to go file", func(t *testing.T) {
-		// Save and restore original working directory
-		originalWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() {
-			require.NoError(t, os.Chdir(originalWd))
-		}()
-		
 		// Change to temp directory (not service/api directory)
-		require.NoError(t, os.Chdir(tempDir))
+		t.Chdir(tempDir)
 		
 		// The relative path from tempDir to the go file
 		relGoFile := filepath.Join("service", "api", "api.go")
@@ -51,7 +44,7 @@ func TestDockerCommand_EtcDirResolution(t *testing.T) {
 		resolvedEtcDir := filepath.Join(filepath.Dir(relGoFile), "etc")
 		
 		// Verify the resolved path exists
-		_, err = os.Stat(resolvedEtcDir)
+		_, err := os.Stat(resolvedEtcDir)
 		assert.NoError(t, err, "etc directory should be found at service/api/etc")
 		
 		// Verify it's the correct path (use EvalSymlinks to handle /private on macOS)
@@ -210,14 +203,8 @@ func TestGetFilePath(t *testing.T) {
 	serviceDir := filepath.Join(tempDir, "service", "api")
 	require.NoError(t, os.MkdirAll(serviceDir, 0755))
 	
-	originalWd, err := os.Getwd()
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, os.Chdir(originalWd))
-	}()
-	
 	t.Run("returns relative path from go.mod", func(t *testing.T) {
-		require.NoError(t, os.Chdir(tempDir))
+		t.Chdir(tempDir)
 		
 		path, err := getFilePath("service/api")
 		assert.NoError(t, err)
@@ -225,7 +212,7 @@ func TestGetFilePath(t *testing.T) {
 	})
 	
 	t.Run("handles current directory", func(t *testing.T) {
-		require.NoError(t, os.Chdir(tempDir))
+		t.Chdir(tempDir)
 		
 		path, err := getFilePath(".")
 		assert.NoError(t, err)
@@ -254,15 +241,9 @@ func TestDockerCommandIntegration(t *testing.T) {
 	goSumFile := filepath.Join(tempDir, "go.sum")
 	require.NoError(t, os.WriteFile(goSumFile, []byte(""), 0644))
 	
-	originalWd, err := os.Getwd()
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, os.Chdir(originalWd))
-	}()
-	
 	t.Run("etc directory detected from different working directory", func(t *testing.T) {
 		// Change to project root (not service/api)
-		require.NoError(t, os.Chdir(tempDir))
+		t.Chdir(tempDir)
 		
 		// Relative path to Go file
 		relGoFile := filepath.Join("service", "api", "api.go")
@@ -282,7 +263,7 @@ func TestDockerCommandIntegration(t *testing.T) {
 	})
 	
 	t.Run("GoMainFrom path is correct", func(t *testing.T) {
-		require.NoError(t, os.Chdir(tempDir))
+		t.Chdir(tempDir)
 		
 		goFileRel := filepath.Join("service", "api", "api.go")
 		
@@ -315,14 +296,8 @@ func TestPR4343_BugFixes(t *testing.T) {
 			0644,
 		))
 		
-		originalWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() {
-			require.NoError(t, os.Chdir(originalWd))
-		}()
-		
 		// Change to project root (CWD = tempDir)
-		require.NoError(t, os.Chdir(tempDir))
+		t.Chdir(tempDir)
 		
 		goFile := filepath.Join("service", "api", "api.go")
 		

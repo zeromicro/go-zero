@@ -290,8 +290,7 @@ func TestGoogleBreakerHistory(t *testing.T) {
 
 func BenchmarkGoogleBreakerAllow(b *testing.B) {
 	breaker := getGoogleBreaker()
-	b.ResetTimer()
-	for i := 0; i <= b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		_ = breaker.accept()
 		if i%2 == 0 {
 			breaker.markSuccess()
@@ -303,8 +302,7 @@ func BenchmarkGoogleBreakerAllow(b *testing.B) {
 
 func BenchmarkGoogleBreakerDoReq(b *testing.B) {
 	breaker := getGoogleBreaker()
-	b.ResetTimer()
-	for i := 0; i <= b.N; i++ {
+	for b.Loop() {
 		_ = breaker.doReq(func() error {
 			return nil
 		}, nil, defaultAcceptable)
