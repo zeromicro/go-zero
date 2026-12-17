@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"io"
 	"strconv"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	red "github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/maintnotifications"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/breaker"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stringx"
@@ -296,17 +296,36 @@ func TestRedis_Exists(t *testing.T) {
 }
 
 func TestRedisTLS_Exists(t *testing.T) {
-	runOnRedisTLS(t, func(client *Redis) {
-		_, err := newRedis(client.Addr, badType()).Exists("a")
-		assert.NotNil(t, err)
-		ok, err := client.Exists("a")
-		assert.NotNil(t, err)
-		assert.False(t, ok)
-		assert.NotNil(t, client.Set("a", "b"))
-		ok, err = client.Exists("a")
-		assert.NotNil(t, err)
-		assert.False(t, ok)
-	})
+	// An empty certificate makes the server reject the TLS handshake.
+	s, err := miniredis.RunTLS(&tls.Config{Certificates: []tls.Certificate{{}}})
+	require.NoError(t, err)
+	defer s.Close()
+
+	client := newRedis(s.Addr(), WithTLS())
+	original, err := getClient(client)
+	require.NoError(t, err)
+	defer original.Close()
+
+	// Keep the client's TLS configuration but attempt each command only once.
+	opts := *original.Options()
+	require.NotNil(t, opts.TLSConfig)
+	opts.DialerRetries = 1
+	opts.MaxRetries = -1
+	opts.MinIdleConns = 0
+	singleAttempt := red.NewClient(&opts)
+	defer singleAttempt.Close()
+	clientManager.Inject(client.Addr, singleAttempt)
+	defer clientManager.Inject(client.Addr, original)
+
+	_, err = newRedis(client.Addr, badType()).Exists("a")
+	assert.Error(t, err)
+	ok, err := client.Exists("a")
+	assert.ErrorContains(t, err, "tls:")
+	assert.False(t, ok)
+	assert.ErrorContains(t, client.Set("a", "b"), "tls:")
+	ok, err = client.Exists("a")
+	assert.ErrorContains(t, err, "tls:")
+	assert.False(t, ok)
 }
 
 func TestRedis_ExistsMany(t *testing.T) {
@@ -2240,28 +2259,6 @@ func runOnRedisWithError(t *testing.T, fn func(client *Redis)) {
 	s := miniredis.RunT(t)
 	s.SetError("mock error")
 	fn(newRedis(s.Addr()))
-}
-
-func runOnRedisTLS(t *testing.T, fn func(client *Redis)) {
-	logx.Disable()
-
-	s, err := miniredis.RunTLS(&tls.Config{
-		Certificates:       make([]tls.Certificate, 1),
-		InsecureSkipVerify: true,
-	})
-	assert.Nil(t, err)
-	defer func() {
-		client, err := clientManager.GetResource(s.Addr(), func() (io.Closer, error) {
-			return nil, errors.New("should already exist")
-		})
-		if err != nil {
-			t.Error(err)
-		}
-		if client != nil {
-			_ = client.Close()
-		}
-	}()
-	fn(newRedis(s.Addr(), WithTLS()))
 }
 
 func badType() Option {

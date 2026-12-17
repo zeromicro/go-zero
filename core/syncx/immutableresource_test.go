@@ -6,7 +6,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -51,7 +50,6 @@ func TestImmutableResourceError(t *testing.T) {
 	assert.Equal(t, 1, count)
 
 	r.refreshInterval = 0
-	time.Sleep(time.Millisecond)
 	res, err = r.Get()
 	assert.Nil(t, res)
 	assert.NotNil(t, err)
@@ -65,11 +63,11 @@ func TestImmutableResourceError(t *testing.T) {
 func TestImmutableResourceConcurrent(t *testing.T) {
 	const message = "hello"
 	var count int32
-	ready := make(chan struct{})
+	var ready sync.WaitGroup
+	release := make(chan struct{})
 	r := NewImmutableResource(func() (any, error) {
 		atomic.AddInt32(&count, 1)
-		close(ready)                      // signal that fetch started
-		time.Sleep(10 * time.Millisecond) // simulate slow fetch
+		<-release
 		return message, nil
 	})
 
@@ -78,18 +76,21 @@ func TestImmutableResourceConcurrent(t *testing.T) {
 	results := make([]any, goroutines)
 	errs := make([]error, goroutines)
 
+	ready.Add(goroutines)
 	wg.Add(goroutines)
 	for i := 0; i < goroutines; i++ {
 		go func(idx int) {
 			defer wg.Done()
+			ready.Done()
 			res, err := r.Get()
 			results[idx] = res
 			errs[idx] = err
 		}(i)
 	}
 
-	// wait for fetch to start
-	<-ready
+	// Keep the fetch pending until all callers have started.
+	ready.Wait()
+	close(release)
 
 	wg.Wait()
 

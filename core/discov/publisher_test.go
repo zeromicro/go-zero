@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -373,16 +374,15 @@ func TestPublisher_keepAliveAsyncKeyDeletionPutError(t *testing.T) {
 }
 
 func TestPublisher_Resume(t *testing.T) {
-	publisher := new(Publisher)
-	publisher.resumeChan = make(chan lang.PlaceholderType)
-	go func() {
-		publisher.Resume()
-	}()
-	go func() {
-		time.Sleep(time.Minute)
-		t.Fail()
-	}()
-	<-publisher.resumeChan
+	synctest.Test(t, func(t *testing.T) {
+		publisher := &Publisher{resumeChan: make(chan lang.PlaceholderType)}
+		go publisher.Resume()
+		select {
+		case <-publisher.resumeChan:
+		case <-time.After(time.Second):
+			t.Fatal("Resume did not signal the publisher")
+		}
+	})
 }
 
 func TestPublisher_keepAliveAsync(t *testing.T) {

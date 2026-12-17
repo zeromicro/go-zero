@@ -1,47 +1,44 @@
 package redis
 
 import (
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	red "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
-	"github.com/zeromicro/go-zero/core/conf"
-	"github.com/zeromicro/go-zero/internal/devserver"
+	zprom "github.com/zeromicro/go-zero/core/prometheus"
+	"github.com/zeromicro/go-zero/core/stringx"
 )
 
 func TestRedisMetric(t *testing.T) {
-	cfg := devserver.Config{}
-	_ = conf.FillDefault(&cfg)
-	server := devserver.NewServer(cfg)
-	server.StartAsync(cfg)
-	time.Sleep(time.Second)
+	zprom.Enable()
+	// Each run needs a fresh label because the vectors are process-wide.
+	cmd := "test-" + stringx.Rand()
+	metricReqDur.Observe(8, cmd)
+	metricReqErr.Inc(cmd, "internal-error")
+	metricSlowCount.Inc(cmd)
 
-	metricReqDur.Observe(8, "test-cmd")
-	metricReqErr.Inc("test-cmd", "internal-error")
-	metricSlowCount.Inc("test-cmd")
-
-	url := "http://127.0.0.1:6060/metrics"
-	resp, err := http.Get(url)
-	assert.Nil(t, err)
-	defer resp.Body.Close()
-	s, err := io.ReadAll(resp.Body)
-	assert.Nil(t, err)
-	content := string(s)
-	assert.Contains(t, content, "redis_client_requests_duration_ms_sum{command=\"test-cmd\"} 8\n")
-	assert.Contains(t, content, "redis_client_requests_duration_ms_count{command=\"test-cmd\"} 1\n")
-	assert.Contains(t, content, "redis_client_requests_error_total{command=\"test-cmd\",error=\"internal-error\"} 1\n")
-	assert.Contains(t, content, "redis_client_requests_slow_total{command=\"test-cmd\"} 1\n")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{}).ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	content := rec.Body.String()
+	assert.Contains(t, content, "redis_client_requests_duration_ms_sum{command=\""+cmd+"\"} 8\n")
+	assert.Contains(t, content, "redis_client_requests_duration_ms_count{command=\""+cmd+"\"} 1\n")
+	assert.Contains(t, content, "redis_client_requests_error_total{command=\""+cmd+"\",error=\"internal-error\"} 1\n")
+	assert.Contains(t, content, "redis_client_requests_slow_total{command=\""+cmd+"\"} 1\n")
 }
 
 func Test_newCollector(t *testing.T) {
 	prometheus.Unregister(connCollector)
+	defer prometheus.MustRegister(connCollector)
 	c := newCollector()
+	defer prometheus.Unregister(c)
 	c.registerClient(&statGetter{
 		clientType: "node",
 		key:        "test1",

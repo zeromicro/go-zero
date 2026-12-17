@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -309,6 +310,15 @@ func TestValidateValueRange(t *testing.T) {
 
 	t.Run("float number range", func(t *testing.T) {
 		assert.NoError(t, validateNumberRange(1.2, nil))
+	})
+
+	t.Run("nan number range", func(t *testing.T) {
+		assert.ErrorIs(t, validateNumberRange(math.NaN(), &numberRange{
+			left:         0,
+			leftInclude:  true,
+			right:        1,
+			rightInclude: true,
+		}), errNumberRange)
 	})
 
 	t.Run("bad float", func(t *testing.T) {

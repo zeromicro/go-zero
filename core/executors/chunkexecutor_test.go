@@ -9,27 +9,16 @@ import (
 )
 
 func TestChunkExecutor(t *testing.T) {
-	var values []int
-	var lock sync.Mutex
-
+	var sizes []int
 	executor := NewChunkExecutor(func(items []any) {
-		lock.Lock()
-		values = append(values, len(items))
-		lock.Unlock()
+		sizes = append(sizes, len(items))
 	}, WithChunkBytes(10), WithFlushInterval(time.Minute))
 
 	for i := 0; i < 50; i++ {
-		executor.Add(1, 1)
-		time.Sleep(time.Millisecond)
+		assert.NoError(t, executor.Add(1, 1))
 	}
-
-	lock.Lock()
-	assert.True(t, len(values) > 0)
-	// ignore last value
-	for i := 0; i < len(values); i++ {
-		assert.Equal(t, 10, values[i])
-	}
-	lock.Unlock()
+	executor.Wait()
+	assert.Equal(t, []int{10, 10, 10, 10, 10}, sizes)
 }
 
 func TestChunkExecutorFlushInterval(t *testing.T) {
@@ -54,9 +43,8 @@ func TestChunkExecutorFlushInterval(t *testing.T) {
 
 func TestChunkExecutorEmpty(t *testing.T) {
 	executor := NewChunkExecutor(func(items []any) {
-		assert.Fail(t, "should not called")
+		t.Error("empty executor should not run tasks")
 	}, WithChunkBytes(10), WithFlushInterval(time.Millisecond))
-	time.Sleep(time.Millisecond * 100)
 	executor.Wait()
 }
 

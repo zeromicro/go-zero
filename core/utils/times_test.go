@@ -2,6 +2,7 @@ package utils
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -10,25 +11,31 @@ import (
 const sleepInterval = time.Millisecond * 10
 
 func TestElapsedTimer_Duration(t *testing.T) {
-	timer := NewElapsedTimer()
-	time.Sleep(sleepInterval)
-	assert.True(t, timer.Duration() >= sleepInterval)
+	synctest.Test(t, func(t *testing.T) {
+		timer := NewElapsedTimer()
+		time.Sleep(sleepInterval)
+		assert.Equal(t, sleepInterval, timer.Duration())
+	})
 }
 
 func TestElapsedTimer_Elapsed(t *testing.T) {
-	timer := NewElapsedTimer()
-	time.Sleep(sleepInterval)
-	duration, err := time.ParseDuration(timer.Elapsed())
-	assert.Nil(t, err)
-	assert.True(t, duration >= sleepInterval)
+	synctest.Test(t, func(t *testing.T) {
+		timer := NewElapsedTimer()
+		time.Sleep(sleepInterval)
+		duration, err := time.ParseDuration(timer.Elapsed())
+		assert.Nil(t, err)
+		assert.Equal(t, sleepInterval, duration)
+	})
 }
 
 func TestElapsedTimer_ElapsedMs(t *testing.T) {
-	timer := NewElapsedTimer()
-	time.Sleep(sleepInterval)
-	duration, err := time.ParseDuration(timer.ElapsedMs())
-	assert.Nil(t, err)
-	assert.True(t, duration >= sleepInterval)
+	synctest.Test(t, func(t *testing.T) {
+		timer := NewElapsedTimer()
+		time.Sleep(sleepInterval)
+		duration, err := time.ParseDuration(timer.ElapsedMs())
+		assert.Nil(t, err)
+		assert.Equal(t, sleepInterval, duration)
+	})
 }
 
 func TestCurrent(t *testing.T) {

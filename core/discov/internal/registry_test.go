@@ -5,13 +5,13 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/contextx"
 	"github.com/zeromicro/go-zero/core/lang"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/stringx"
 	"github.com/zeromicro/go-zero/core/threading"
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
@@ -234,39 +234,41 @@ func TestCluster_Watch(t *testing.T) {
 	}
 }
 
-func TestClusterWatch_RespFailures(t *testing.T) {
-	resps := []clientv3.WatchResponse{
-		{
-			Canceled: true,
-		},
-		{
-			// cause resp.Err() != nil
-			CompactRevision: 1,
-		},
-	}
+func TestClusterWatch_Retry(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		resp *clientv3.WatchResponse
+	}{
+		{name: "canceled", resp: &clientv3.WatchResponse{Canceled: true}},
+		{name: "compacted", resp: &clientv3.WatchResponse{CompactRevision: 1}},
+		{name: "closed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cli := NewMockEtcdClient(gomock.NewController(t))
+				cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
+				c := &cluster{
+					watchers: make(map[watchKey]*watchValue),
+					done:     make(chan lang.PlaceholderType),
+				}
+				first := make(chan clientv3.WatchResponse, 1)
+				if tt.resp == nil {
+					close(first)
+				} else {
+					first <- *tt.resp
+				}
 
-	for _, resp := range resps {
-		t.Run(stringx.Rand(), func(t *testing.T) {
-			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
-			cli := NewMockEtcdClient(ctrl)
-			restore := setMockClient(cli)
-			defer restore()
-			ch := make(chan clientv3.WatchResponse)
-			cli.EXPECT().Watch(gomock.Any(), "any/", gomock.Any()).Return(ch).AnyTimes()
-			cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
-			c := &cluster{
-				watchers: make(map[watchKey]*watchValue),
-			}
-			c.done = make(chan lang.PlaceholderType)
-			go func() {
-				ch <- resp
-				close(c.done)
-			}()
-			key := watchKey{
-				key: "any",
-			}
-			c.watch(cli, key, 0)
+				// Stop only after a retry, with no competing event on the new stream.
+				cli.EXPECT().Watch(gomock.Any(), "any/", gomock.Any()).Return(first)
+				cli.EXPECT().Watch(gomock.Any(), "any/", gomock.Any()).DoAndReturn(
+					func(context.Context, string, ...clientv3.OpOption) clientv3.WatchChan {
+						close(c.done)
+						return nil
+					})
+				start := time.Now()
+				c.watch(cli, watchKey{key: "any"}, 0)
+				assert.Positive(t, time.Since(start))
+			})
 		})
 	}
 }
@@ -358,28 +360,6 @@ func TestCluster_reload(t *testing.T) {
 	assert.NotPanics(t, func() {
 		c.reload(cli)
 	})
-}
-
-func TestClusterWatch_CloseChan(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	cli := NewMockEtcdClient(ctrl)
-	restore := setMockClient(cli)
-	defer restore()
-	ch := make(chan clientv3.WatchResponse)
-	cli.EXPECT().Watch(gomock.Any(), "any/", gomock.Any()).Return(ch).AnyTimes()
-	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
-	c := &cluster{
-		watchers: make(map[watchKey]*watchValue),
-	}
-	c.done = make(chan lang.PlaceholderType)
-	go func() {
-		close(ch)
-		close(c.done)
-	}()
-	c.watch(cli, watchKey{
-		key: "any",
-	}, 0)
 }
 
 func TestValueOnlyContext(t *testing.T) {

@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log"
-	"os"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -275,10 +272,9 @@ func TestCachedConn_QueryRowIndex_HasWrongCache(t *testing.T) {
 
 func TestStatCacheFails(t *testing.T) {
 	resetStats()
-	log.SetOutput(io.Discard)
-	defer log.SetOutput(os.Stdout)
-
-	r := redis.New("localhost:59999")
+	s := miniredis.RunT(t)
+	s.SetError("ERR unavailable")
+	r := redis.New(s.Addr())
 	c := NewNodeConn(dummySqlConn{}, r, cache.WithExpiry(time.Second*10))
 
 	for i := 0; i < 20; i++ {
@@ -526,13 +522,16 @@ func TestCachedConn_SetCacheWithExpire(t *testing.T) {
 func TestCachedConnExecDropCacheFailed(t *testing.T) {
 	const key = "user"
 	var conn trackedConn
-	r := redis.New("anyredis:8888")
+	s := miniredis.RunT(t)
+	s.SetError("ERR unavailable")
+	r := redis.New(s.Addr())
 	c := NewNodeConn(&conn, r, cache.WithExpiry(time.Second*10))
 	_, err := c.Exec(func(conn sqlx.SqlConn) (result sql.Result, e error) {
 		return conn.Exec("delete from user_table where id='kevin'")
 	}, key)
-	// async background clean, retry logic
-	assert.Nil(t, err)
+	// A cache deletion failure must not mask a successful database write.
+	assert.NoError(t, err)
+	assert.True(t, conn.execValue)
 }
 
 func TestCachedConnQueryRows(t *testing.T) {

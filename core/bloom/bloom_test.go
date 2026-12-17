@@ -4,8 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/assert"
-	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/core/stores/redis/redistest"
 )
 
@@ -54,20 +55,22 @@ func TestRedisBitSet_Add(t *testing.T) {
 }
 
 func TestFilter_Exists(t *testing.T) {
-	store, clean := redistest.CreateRedisWithClean(t)
+	s := miniredis.RunT(t)
+	store := redis.New(s.Addr())
 
 	rbs := New(store, "test", 64)
 	_, err := rbs.Exists([]byte{0, 1, 2})
 	assert.NoError(t, err)
 
-	clean()
+	s.SetError("ERR unavailable")
 	rbs = New(store, "test", 64)
 	_, err = rbs.Exists([]byte{0, 1, 2})
 	assert.Error(t, err)
 }
 
 func TestRedisBitSet_check(t *testing.T) {
-	store, clean := redistest.CreateRedisWithClean(t)
+	s := miniredis.RunT(t)
+	store := redis.New(s.Addr())
 	ctx := context.Background()
 
 	rbs := newRedisBitSet(store, "test", 0)
@@ -79,15 +82,15 @@ func TestRedisBitSet_check(t *testing.T) {
 	_, err = rbs.check(ctx, []uint{0, 1, 2})
 	assert.NoError(t, err)
 
-	clean()
+	s.SetError("ERR unavailable")
 	rbs = newRedisBitSet(store, "test", 64)
 	_, err = rbs.check(ctx, []uint{0, 1, 2})
 	assert.Error(t, err)
 }
 
 func TestRedisBitSet_set(t *testing.T) {
-	logx.Disable()
-	store, clean := redistest.CreateRedisWithClean(t)
+	s := miniredis.RunT(t)
+	store := redis.New(s.Addr())
 	ctx := context.Background()
 
 	rbs := newRedisBitSet(store, "test", 0)
@@ -96,7 +99,7 @@ func TestRedisBitSet_set(t *testing.T) {
 	rbs = newRedisBitSet(store, "test", 64)
 	assert.NoError(t, rbs.set(ctx, []uint{0, 1, 2}))
 
-	clean()
+	s.SetError("ERR unavailable")
 	rbs = newRedisBitSet(store, "test", 64)
 	assert.Error(t, rbs.set(ctx, []uint{0, 1, 2}))
 }

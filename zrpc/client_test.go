@@ -2,13 +2,14 @@ package zrpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/discov"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/internal/mock"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/resolver/manual"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -25,14 +27,16 @@ func init() {
 	logx.Disable()
 }
 
-func dialer() func(context.Context, string) (net.Conn, error) {
+func dialer(t *testing.T) func(context.Context, string) (net.Conn, error) {
+	t.Helper()
 	listener := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
 	mock.RegisterDepositServiceServer(server, &mock.DepositServer{})
 
+	t.Cleanup(server.Stop)
 	go func() {
-		if err := server.Serve(listener); err != nil {
-			log.Fatal(err)
+		if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			t.Error(err)
 		}
 	}()
 
@@ -63,13 +67,13 @@ func TestDepositServer_Deposit(t *testing.T) {
 		},
 		{
 			name:    "valid request with long handling time",
-			amount:  2000.00,
+			amount:  500,
 			errCode: codes.DeadlineExceeded,
 			// gRPC error message format varies across versions; only check the code
 		},
 		{
 			name:    "valid request with timeout call option",
-			amount:  2000.00,
+			amount:  500,
 			timeout: time.Second * 3,
 			res:     &mock.DepositResponse{Ok: true},
 			errCode: codes.OK,
@@ -82,7 +86,7 @@ func TestDepositServer_Deposit(t *testing.T) {
 			Endpoints: []string{"foo"},
 			App:       "foo",
 			Token:     "bar",
-			Timeout:   1000,
+			Timeout:   250,
 			Middlewares: ClientMiddlewaresConf{
 				Trace:      true,
 				Duration:   true,
@@ -91,7 +95,7 @@ func TestDepositServer_Deposit(t *testing.T) {
 				Timeout:    true,
 			},
 		},
-		WithDialOption(grpc.WithContextDialer(dialer())),
+		WithDialOption(grpc.WithContextDialer(dialer(t))),
 		WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any,
 			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			return invoker(ctx, method, req, reply, cc, opts...)
@@ -102,7 +106,7 @@ func TestDepositServer_Deposit(t *testing.T) {
 			Endpoints: []string{"foo"},
 			App:       "foo",
 			Token:     "bar",
-			Timeout:   1000,
+			Timeout:   250,
 			NonBlock:  true,
 			Middlewares: ClientMiddlewaresConf{
 				Trace:      true,
@@ -112,7 +116,7 @@ func TestDepositServer_Deposit(t *testing.T) {
 				Timeout:    true,
 			},
 		},
-		WithDialOption(grpc.WithContextDialer(dialer())),
+		WithDialOption(grpc.WithContextDialer(dialer(t))),
 		WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any,
 			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			return invoker(ctx, method, req, reply, cc, opts...)
@@ -123,7 +127,7 @@ func TestDepositServer_Deposit(t *testing.T) {
 			Target:        "foo",
 			App:           "foo",
 			Token:         "bar",
-			Timeout:       1000,
+			Timeout:       250,
 			KeepaliveTime: time.Second * 15,
 			Middlewares: ClientMiddlewaresConf{
 				Trace:      true,
@@ -134,7 +138,7 @@ func TestDepositServer_Deposit(t *testing.T) {
 			},
 		},
 		WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithContextDialer(dialer())),
+		WithDialOption(grpc.WithContextDialer(dialer(t))),
 		WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any,
 			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			return invoker(ctx, method, req, reply, cc, opts...)
@@ -142,17 +146,20 @@ func TestDepositServer_Deposit(t *testing.T) {
 	)
 	targetClient, err := NewClientWithTarget("foo",
 		WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithContextDialer(dialer())), WithUnaryClientInterceptor(
+		WithDialOption(grpc.WithContextDialer(dialer(t))), WithUnaryClientInterceptor(
 			func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
 				invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 				return invoker(ctx, method, req, reply, cc, opts...)
-			}), WithTimeout(1000*time.Millisecond))
-	assert.Nil(t, err)
+			}), WithTimeout(250*time.Millisecond))
+	require.NoError(t, err)
 	clients := []Client{
 		directClient,
 		nonBlockClient,
 		tarConfClient,
 		targetClient,
+	}
+	for _, client := range clients {
+		t.Cleanup(func() { client.Conn().Close() })
 	}
 	DontLogClientContentForMethod("foo")
 	SetClientSlowThreshold(time.Second)
@@ -179,21 +186,15 @@ func TestDepositServer_Deposit(t *testing.T) {
 					response, err = cli.Deposit(ctx, request)
 				}
 
-				if response != nil {
-					assert.True(t, len(response.String()) > 0)
-					if response.GetOk() != tt.res.GetOk() {
-						t.Error("response: expected", tt.res.GetOk(), "received", response.GetOk())
-					}
+				assert.Equal(t, tt.errCode, status.Code(err))
+				if tt.errMsg != "" {
+					assert.Equal(t, tt.errMsg, status.Convert(err).Message())
 				}
-				if err != nil {
-					if e, ok := status.FromError(err); ok {
-						if e.Code() != tt.errCode {
-							t.Error("error code: expected", codes.InvalidArgument, "received", e.Code())
-						}
-						if tt.errMsg != "" && e.Message() != tt.errMsg {
-							t.Error("error message: expected", tt.errMsg, "received", e.Message())
-						}
-					}
+				if tt.res == nil {
+					assert.Nil(t, response)
+				} else {
+					require.NotNil(t, response)
+					assert.Equal(t, tt.res.GetOk(), response.GetOk())
 				}
 			})
 		}
@@ -208,7 +209,6 @@ func TestNewClientWithError(t *testing.T) {
 			Timeout: 1000,
 		},
 		WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithContextDialer(dialer())),
 		WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any,
 			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			return invoker(ctx, method, req, reply, cc, opts...)
@@ -226,20 +226,21 @@ func TestNewClientWithError(t *testing.T) {
 			Token:   "bar",
 			Timeout: 1,
 		},
+		// Keep discovery empty without connecting to a local etcd server.
+		WithDialOption(grpc.WithResolvers(manual.NewBuilderWithScheme("etcd"))),
+		WithDialOption(grpc.WithTimeout(10*time.Millisecond)),
 		WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithContextDialer(dialer())),
 		WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any,
 			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			return invoker(ctx, method, req, reply, cc, opts...)
 		}),
 	)
-	assert.NotNil(t, err)
+	assert.ErrorContains(t, err, context.DeadlineExceeded.Error())
 }
 
 func TestNewClientWithTarget(t *testing.T) {
 	_, err := NewClientWithTarget("",
 		WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
-		WithDialOption(grpc.WithContextDialer(dialer())),
 		WithUnaryClientInterceptor(func(ctx context.Context, method string, req, reply any,
 			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			return invoker(ctx, method, req, reply, cc, opts...)

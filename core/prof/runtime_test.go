@@ -14,8 +14,9 @@ func TestDisplayStats(t *testing.T) {
 		buf: strings.Builder{},
 	}
 	displayStatsWithWriter(writer, time.Millisecond*10)
-	time.Sleep(time.Millisecond * 50)
-	assert.Contains(t, writer.String(), "Goroutines: ")
+	assert.Eventually(t, func() bool {
+		return strings.Contains(writer.String(), "Goroutines: ")
+	}, time.Second, 10*time.Millisecond)
 }
 
 type threadSafeBuffer struct {

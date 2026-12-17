@@ -3,7 +3,6 @@ package internal
 import (
 	"context"
 	"net"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -113,23 +112,23 @@ func TestClientDial(t *testing.T) {
 }
 
 func TestClientDialFail(t *testing.T) {
-	_, err := NewClient("localhost:54321", ClientMiddlewaresConf{
-		Trace:      true,
-		Duration:   true,
-		Prometheus: true,
-		Breaker:    true,
-		Timeout:    true,
-	})
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "localhost:54321"))
-
-	_, err = NewClient("localhost:54321/fail", ClientMiddlewaresConf{
-		Trace:      true,
-		Duration:   true,
-		Prometheus: true,
-		Breaker:    true,
-		Timeout:    true,
-	})
-	assert.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "localhost:54321/fail"))
+	for _, tt := range []struct{ target, service string }{
+		{"localhost:54321", "localhost:54321"},
+		{"localhost:54321/fail", "fail"},
+	} {
+		t.Run(tt.target, func(t *testing.T) {
+			_, err := NewClient(tt.target, ClientMiddlewaresConf{
+				Trace:      true,
+				Duration:   true,
+				Prometheus: true,
+				Breaker:    true,
+				Timeout:    true,
+			}, WithDialOption(grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})), WithDialOption(grpc.WithTimeout(10*time.Millisecond)))
+			assert.ErrorContains(t, err, tt.target)
+			assert.ErrorContains(t, err, `rpc service "`+tt.service+`"`)
+		})
+	}
 }

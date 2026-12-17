@@ -135,6 +135,10 @@ func GenTemplates() error {
 
 // RevertTemplate reverts the given template file to the default value.
 func RevertTemplate(name string) error {
+	if name == jobTemplateFile {
+		return pathx.CreateTemplate(category, name, jobTemplate)
+	}
+
 	return pathx.CreateTemplate(category, name, deploymentTemplate)
 }
 

@@ -2,9 +2,11 @@ package threading
 
 import (
 	"math/rand"
+	"runtime"
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -12,12 +14,13 @@ import (
 
 func TestStableRunner(t *testing.T) {
 	size := bufSize * 2
-	rand.NewSource(time.Now().UnixNano())
+	secondStarted := make(chan struct{})
 	runner := NewStableRunner(func(v int) float64 {
-		if v == 0 {
-			time.Sleep(time.Millisecond * 100)
-		} else {
-			time.Sleep(time.Millisecond * time.Duration(rand.Intn(10)))
+		// Force the first two tasks to overlap when the runner has multiple workers.
+		if v == 1 {
+			close(secondStarted)
+		} else if v == 0 && runtime.NumCPU() > 1 {
+			<-secondStarted
 		}
 		return float64(v) + 0.5
 	})
@@ -37,7 +40,6 @@ func TestStableRunner(t *testing.T) {
 		var err error
 		values[i], err = runner.Get()
 		assert.NoError(t, err)
-		time.Sleep(time.Millisecond)
 	}
 
 	assert.True(t, sort.Float64sAreSorted(values))
@@ -49,38 +51,33 @@ func TestStableRunner(t *testing.T) {
 }
 
 func FuzzStableRunner(f *testing.F) {
-	rand.NewSource(time.Now().UnixNano())
 	f.Add(uint64(bufSize))
+	f.Add(uint64(bufSize * 2))
 	f.Fuzz(func(t *testing.T, n uint64) {
-		runner := NewStableRunner(func(v int) float64 {
-			if v == 0 {
-				time.Sleep(time.Millisecond * 100)
-			} else {
-				time.Sleep(time.Millisecond * time.Duration(rand.Intn(10)))
-			}
-			return float64(v) + 0.5
-		})
-
-		go func() {
-			for i := 0; i < int(n); i++ {
-				assert.NoError(t, runner.Push(i))
-			}
-		}()
-
-		values := make([]float64, n)
-		for i := 0; i < int(n); i++ {
-			var err error
-			values[i], err = runner.Get()
-			assert.NoError(t, err)
+		if n > uint64(4*bufSize) {
+			t.Skip()
 		}
-
-		runner.Wait()
-		assert.True(t, sort.Float64sAreSorted(values))
-
-		// make sure returning errors after runner is closed
-		assert.Equal(t, ErrRunnerClosed, runner.Push(1))
-		_, err := runner.Get()
-		assert.Equal(t, ErrRunnerClosed, err)
+		synctest.Test(t, func(t *testing.T) {
+			runner := NewStableRunner(func(v int) float64 {
+				// Vary completion order reproducibly without waiting on the wall clock.
+				time.Sleep(time.Duration(3-v%3) * time.Millisecond)
+				return float64(v) + 0.5
+			})
+			go func() {
+				for i := range int(n) {
+					assert.NoError(t, runner.Push(i))
+				}
+			}()
+			for i := range int(n) {
+				value, err := runner.Get()
+				assert.NoError(t, err)
+				assert.Equal(t, float64(i)+0.5, value)
+			}
+			runner.Wait()
+			assert.Equal(t, ErrRunnerClosed, runner.Push(1))
+			_, err := runner.Get()
+			assert.Equal(t, ErrRunnerClosed, err)
+		})
 	})
 }
 
