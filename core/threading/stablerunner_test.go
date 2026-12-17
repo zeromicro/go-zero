@@ -13,17 +13,18 @@ import (
 )
 
 func TestStableRunner(t *testing.T) {
-	size := bufSize * 2
+	const workers = 2
+	size := workers * factor * 2
 	secondStarted := make(chan struct{})
 	runner := NewStableRunner(func(v int) float64 {
-		// Force the first two tasks to overlap when the runner has multiple workers.
+		// Force the first two tasks to overlap even on a single CPU.
 		if v == 1 {
 			close(secondStarted)
-		} else if v == 0 && runtime.NumCPU() > 1 {
+		} else if v == 0 {
 			<-secondStarted
 		}
 		return float64(v) + 0.5
-	})
+	}, WithWorkers(workers))
 
 	var waitGroup sync.WaitGroup
 	waitGroup.Add(1)
@@ -50,7 +51,36 @@ func TestStableRunner(t *testing.T) {
 	assert.Equal(t, ErrRunnerClosed, err)
 }
 
+func TestStableRunnerWithWorkers(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		opts []StableRunnerOption
+		want int
+	}{
+		{"default", nil, runtime.NumCPU()},
+		{"single", []StableRunnerOption{WithWorkers(1)}, 1},
+		{"multiple", []StableRunnerOption{WithWorkers(3)}, 3},
+		{"zero", []StableRunnerOption{WithWorkers(0)}, 1},
+		{"negative", []StableRunnerOption{WithWorkers(-1)}, 1},
+		{"last wins", []StableRunnerOption{WithWorkers(3), WithWorkers(2)}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := NewStableRunner(func(v int) int { return v }, tt.opts...)
+			assert.Equal(t, tt.want, cap(runner.runner.limitChan))
+			assert.Len(t, runner.ring, tt.want*factor)
+			for i := range 2 * len(runner.ring) {
+				assert.NoError(t, runner.Push(i))
+				got, err := runner.Get()
+				assert.NoError(t, err)
+				assert.Equal(t, i, got)
+			}
+			runner.Wait()
+		})
+	}
+}
+
 func FuzzStableRunner(f *testing.F) {
+	bufSize := runtime.NumCPU() * factor
 	f.Add(uint64(bufSize))
 	f.Add(uint64(bufSize * 2))
 	f.Fuzz(func(t *testing.T, n uint64) {
