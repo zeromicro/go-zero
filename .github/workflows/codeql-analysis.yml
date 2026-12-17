@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  scan:
+  analyze:
     name: Scan (${{ matrix.module }})
     runs-on: ubuntu-latest
     strategy:
@@ -25,10 +25,13 @@ jobs:
         # Autobuild discovers every go.mod in the checkout. Keep the scans disjoint.
         include:
           - module: root
+            # Preserve the existing analysis category for comparisons with master.
+            category: .github/workflows/codeql-analysis.yml:analyze/language:go
             paths: |
               /*
               !/tools/goctl/
           - module: goctl
+            category: /language:go/module:goctl
             paths: /tools/goctl/
 
     steps:
@@ -50,14 +53,14 @@ jobs:
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4.39.6
         with:
-          category: /language:go/module:${{ matrix.module }}
+          category: ${{ matrix.category }}
 
   # Branch protection requires this exact check name.
-  analyze:
+  required:
     name: Analyze (go)
-    needs: scan
+    needs: analyze
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require both scans to succeed
-        run: test "${{ needs.scan.result }}" = success
+        run: test "${{ needs.analyze.result }}" = success
