@@ -107,6 +107,7 @@ func init() {
 	swaggerCmdFlags.StringVar(&swagger.VarStringDir, "dir")
 	swaggerCmdFlags.StringVar(&swagger.VarStringFilename, "filename")
 	swaggerCmdFlags.BoolVar(&swagger.VarBoolYaml, "yaml")
+	swaggerCmdFlags.BoolVar(&swagger.VarBoolNoXDate, "no-x-date")
 
 	validateCmdFlags.StringVar(&validate.VarStringAPI, "api")
 
