@@ -25,6 +25,10 @@ var (
 
 	// VarBoolYaml specifies whether to generate a YAML file.
 	VarBoolYaml bool
+
+	// VarBoolNoXDate specifies whether to omit the x-date extension, which
+	// holds the generation time and changes on every run.
+	VarBoolNoXDate bool
 )
 
 func Command(_ *cobra.Command, _ []string) error {
@@ -49,6 +53,9 @@ func Command(_ *cobra.Command, _ []string) error {
 	swagger, err := spec2Swagger(api)
 	if err != nil {
 		return err
+	}
+	if VarBoolNoXDate {
+		delete(swagger.Extensions, "x-date")
 	}
 	data, err := json.MarshalIndent(swagger, "", "  ")
 	if err != nil {

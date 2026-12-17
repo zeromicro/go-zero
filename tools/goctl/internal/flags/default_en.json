@@ -79,7 +79,8 @@
         "dir": "{{.goctl.api.dir}}",
         "api": "{{.goctl.api.api}}",
         "filename": "The generated swagger file name without the extension",
-        "yaml": "Generate swagger yaml file, default to json"
+        "yaml": "Generate swagger yaml file, default to json",
+        "no-x-date": "Omit the x-date generation timestamp from the swagger file"
       }
     },
     "bug": {
