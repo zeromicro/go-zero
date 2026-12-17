@@ -646,7 +646,7 @@ func BenchmarkMapReduce(b *testing.B) {
 		writer.Write(result)
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		MapReduce(func(input chan<- int64) {
 			for j := 0; j < 2; j++ {
 				input <- int64(j)

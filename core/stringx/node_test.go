@@ -189,7 +189,7 @@ func BenchmarkNodeFind(b *testing.B) {
 	}
 	trie.build()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		trie.find([]rune("日本AV演员兼电视、电影演员。无名氏AV女优是xx出道, 日本AV女优们最精彩的表演是AV演员色情表演"))
 	}
 }

@@ -73,7 +73,7 @@ func BenchmarkChunkExecutor(b *testing.B) {
 	be := NewChunkExecutor(func(tasks []any) {
 		time.Sleep(time.Millisecond * time.Duration(len(tasks)))
 	})
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		time.Sleep(time.Microsecond * 200)
 		be.Add(1, 1)
 	}

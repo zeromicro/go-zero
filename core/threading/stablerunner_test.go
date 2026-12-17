@@ -3,7 +3,6 @@ package threading
 import (
 	"math/rand"
 	"runtime"
-	"sort"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -35,14 +34,11 @@ func TestStableRunner(t *testing.T) {
 		waitGroup.Done()
 	}()
 
-	values := make([]float64, size)
-	for i := 0; i < size; i++ {
-		var err error
-		values[i], err = runner.Get()
+	for i := range size {
+		value, err := runner.Get()
 		assert.NoError(t, err)
+		assert.Equal(t, float64(i)+0.5, value)
 	}
-
-	assert.True(t, sort.Float64sAreSorted(values))
 	waitGroup.Wait()
 
 	assert.Equal(t, ErrRunnerClosed, runner.Push(1))
@@ -53,6 +49,8 @@ func TestStableRunner(t *testing.T) {
 func FuzzStableRunner(f *testing.F) {
 	f.Add(uint64(bufSize))
 	f.Add(uint64(bufSize * 2))
+	f.Add(uint64(bufSize - 1))
+	f.Add(uint64(bufSize + 1))
 	f.Fuzz(func(t *testing.T, n uint64) {
 		if n > uint64(4*bufSize) {
 			t.Skip()
@@ -87,7 +85,7 @@ func BenchmarkStableRunner(b *testing.B) {
 		return float64(v) + 0.5
 	})
 
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		_ = runner.Push(i)
 		_, _ = runner.Get()
 	}

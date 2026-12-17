@@ -281,7 +281,7 @@ func BenchmarkLogHandler(b *testing.B) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, req)
 	}

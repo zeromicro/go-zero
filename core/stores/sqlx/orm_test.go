@@ -2362,7 +2362,7 @@ func BenchmarkIgnore(b *testing.B) {
 		_ = db.Close()
 	}()
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		value := new(struct {
 			Age    int `db:"age"`
 			Name   string

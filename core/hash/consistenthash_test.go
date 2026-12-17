@@ -20,7 +20,7 @@ func BenchmarkConsistentHashGet(b *testing.B) {
 		ch.Add("localhost:" + strconv.Itoa(i))
 	}
 
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		ch.Get(i)
 	}
 }

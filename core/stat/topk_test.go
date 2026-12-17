@@ -56,7 +56,7 @@ func TestTopK(t *testing.T) {
 }
 
 func BenchmarkTopkHeap(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		topK(samples, topNum)
 	}
 }

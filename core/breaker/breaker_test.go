@@ -426,7 +426,7 @@ func TestPromiseWithReason(t *testing.T) {
 
 func BenchmarkGoogleBreaker(b *testing.B) {
 	br := NewBreaker()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = br.Do(func() error {
 			return nil
 		})

@@ -53,7 +53,7 @@ func TestTaskRunner_ScheduleImmediately(t *testing.T) {
 
 func BenchmarkRoutinePool(b *testing.B) {
 	queue := NewTaskRunner(runtime.NumCPU())
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		queue.Schedule(func() {
 		})
 	}

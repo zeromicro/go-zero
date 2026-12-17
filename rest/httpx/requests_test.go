@@ -366,6 +366,11 @@ func TestParseHeader(t *testing.T) {
 			expect: map[string]string{"key": "value"},
 		},
 		{
+			name:   "preserve equals and empty values",
+			value:  " token=a=b==; empty=; ignored ",
+			expect: map[string]string{"token": "a=b==", "empty": ""},
+		},
+		{
 			name:   "next empty",
 			value:  "key=value;",
 			expect: map[string]string{"key": "value"},
@@ -825,7 +830,7 @@ func BenchmarkParseRaw(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		v := struct {
 			Name    string  `form:"name"`
 			Age     int     `form:"age"`
@@ -850,7 +855,7 @@ func BenchmarkParseAuto(b *testing.B) {
 		b.Fatal(err)
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		v := struct {
 			Name    string  `form:"name"`
 			Age     int     `form:"age"`
