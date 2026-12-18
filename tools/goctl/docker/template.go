@@ -2,17 +2,27 @@ package docker
 
 import (
 	_ "embed"
+	"fmt"
 
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 const (
-	category           = "docker"
-	dockerTemplateFile = "docker.tpl"
+	category                   = "docker"
+	dockerTemplateFile         = "docker.tpl"
+	dockerBuildkitTemplateFile = "docker_buildkit.tpl"
 )
 
 //go:embed docker.tpl
 var dockerTemplate string
+
+//go:embed docker_buildkit.tpl
+var dockerBuildkitTemplate string
+
+var templates = map[string]string{
+	dockerTemplateFile:         dockerTemplate,
+	dockerBuildkitTemplateFile: dockerBuildkitTemplate,
+}
 
 // Clean deletes all templates files
 func Clean() error {
@@ -31,7 +41,12 @@ func Category() string {
 
 // RevertTemplate recovers the deleted template files
 func RevertTemplate(name string) error {
-	return pathx.CreateTemplate(category, name, dockerTemplate)
+	content, ok := templates[name]
+	if !ok {
+		return fmt.Errorf("%s: no such template", name)
+	}
+
+	return pathx.CreateTemplate(category, name, content)
 }
 
 // Update deletes and creates new template files
@@ -45,7 +60,5 @@ func Update() error {
 }
 
 func initTemplate() error {
-	return pathx.InitTemplates(category, map[string]string{
-		dockerTemplateFile: dockerTemplate,
-	})
+	return pathx.InitTemplates(category, templates)
 }

@@ -36,6 +36,10 @@ type Docker struct {
 	Version     string
 	HasTimezone bool
 	Timezone    string
+	// ModCacheMount and BuildCacheMounts hold the BuildKit cache mount flags
+	// for the module cache and the build cache, empty when disabled.
+	ModCacheMount    string
+	BuildCacheMounts string
 }
 
 // dockerCommand provides the entry for goctl docker
@@ -75,7 +79,7 @@ func dockerCommand(_ *cobra.Command, _ []string) (err error) {
 	port := varIntPort
 	etcDir := filepath.Join(filepath.Dir(goFile), etcDir)
 	if _, err := os.Stat(etcDir); os.IsNotExist(err) {
-		return generateDockerfile(goFile, base, port, version, timezone)
+		return generateDockerfile(goFile, base, port, version, timezone, varBoolBuildkit)
 	}
 
 	cfg, err := findConfig(goFile, etcDir)
@@ -83,7 +87,7 @@ func dockerCommand(_ *cobra.Command, _ []string) (err error) {
 		return err
 	}
 
-	if err := generateDockerfile(goFile, base, port, version, timezone, "-f", "etc/"+cfg); err != nil {
+	if err := generateDockerfile(goFile, base, port, version, timezone, varBoolBuildkit, "-f", "etc/"+cfg); err != nil {
 		return err
 	}
 
@@ -124,7 +128,7 @@ func findConfig(file, dir string) (string, error) {
 	return files[0], nil
 }
 
-func generateDockerfile(goFile, base string, port int, version, timezone string, args ...string) error {
+func generateDockerfile(goFile, base string, port int, version, timezone string, buildkit bool, args ...string) error {
 	var projPath string
 	var err error
 	if len(goFile) > 0 {
@@ -144,7 +148,12 @@ func generateDockerfile(goFile, base string, port int, version, timezone string,
 	}
 	defer out.Close()
 
-	text, err := pathx.LoadTemplate(category, dockerTemplateFile, dockerTemplate)
+	templateFile, templateText := dockerTemplateFile, dockerTemplate
+	if buildkit {
+		templateFile, templateText = dockerBuildkitTemplateFile, dockerBuildkitTemplate
+	}
+
+	text, err := pathx.LoadTemplate(category, templateFile, templateText)
 	if err != nil {
 		return err
 	}
@@ -169,20 +178,41 @@ func generateDockerfile(goFile, base string, port int, version, timezone string,
 	}
 
 	t := template.Must(template.New("dockerfile").Parse(text))
+	modCacheMount, buildCacheMounts := cacheMounts(varBoolCache, varCacheMod, varCacheBuild)
 	return t.Execute(out, Docker{
-		Chinese:     env.InChina(),
-		GoMainFrom:  path.Join(projPath, filepath.Base(goFile)),
-		GoRelPath:   projPath,
-		GoFile:      goFile,
-		ExeFile:     exeName,
-		BaseImage:   base,
-		HasPort:     port > 0,
-		Port:        port,
-		Argument:    builder.String(),
-		Version:     version,
-		HasTimezone: len(timezone) > 0,
-		Timezone:    timezone,
+		Chinese:          env.InChina(),
+		GoMainFrom:       path.Join(projPath, filepath.Base(goFile)),
+		GoRelPath:        projPath,
+		GoFile:           goFile,
+		ExeFile:          exeName,
+		BaseImage:        base,
+		HasPort:          port > 0,
+		Port:             port,
+		Argument:         builder.String(),
+		Version:          version,
+		HasTimezone:      len(timezone) > 0,
+		Timezone:         timezone,
+		ModCacheMount:    modCacheMount,
+		BuildCacheMounts: buildCacheMounts,
 	})
+}
+
+// cacheMounts returns the BuildKit cache mount flags for the Go module cache
+// and the Go build cache. Empty paths skip the corresponding mount.
+func cacheMounts(cache bool, modDir, buildDir string) (modMount, buildMounts string) {
+	if !cache {
+		return "", ""
+	}
+
+	if len(modDir) > 0 {
+		modMount = fmt.Sprintf("--mount=type=cache,target=%s ", modDir)
+	}
+	buildMounts = modMount
+	if len(buildDir) > 0 {
+		buildMounts += fmt.Sprintf("--mount=type=cache,target=%s ", buildDir)
+	}
+
+	return modMount, buildMounts
 }
 
 func getFilePath(file string) (string, error) {

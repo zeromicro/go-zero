@@ -12,6 +12,10 @@ var (
 	varStringBranch  string
 	varStringVersion string
 	varStringTZ      string
+	varBoolBuildkit  bool
+	varBoolCache     bool
+	varCacheMod      string
+	varCacheBuild    string
 
 	// Cmd describes a docker command.
 	Cmd = cobrax.NewCommand("docker", cobrax.WithRunE(dockerCommand))
@@ -28,4 +32,8 @@ func init() {
 	dockerCmdFlags.StringVar(&varStringBranch, "branch")
 	dockerCmdFlags.StringVar(&varStringVersion, "version")
 	dockerCmdFlags.StringVarWithDefaultValue(&varStringTZ, "tz", "Asia/Shanghai")
+	dockerCmdFlags.BoolVar(&varBoolBuildkit, "buildkit")
+	dockerCmdFlags.BoolVarWithDefaultValue(&varBoolCache, "cache", true)
+	dockerCmdFlags.StringVarWithDefaultValue(&varCacheMod, "cache-mod", "/go/pkg/mod")
+	dockerCmdFlags.StringVarWithDefaultValue(&varCacheBuild, "cache-build", "/root/.cache/go-build")
 }
