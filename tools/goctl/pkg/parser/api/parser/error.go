@@ -1,12 +1,9 @@
 package parser
 
-import (
-	"errors"
-	"strings"
-)
+import "errors"
 
 type errorManager struct {
-	errors []string
+	errors []error
 }
 
 func newErrorManager() *errorManager {
@@ -17,12 +14,9 @@ func (e *errorManager) add(err error) {
 	if err == nil {
 		return
 	}
-	e.errors = append(e.errors, err.Error())
+	e.errors = append(e.errors, err)
 }
 
 func (e *errorManager) error() error {
-	if len(e.errors) == 0 {
-		return nil
-	}
-	return errors.New(strings.Join(e.errors, "\n"))
+	return errors.Join(e.errors...)
 }

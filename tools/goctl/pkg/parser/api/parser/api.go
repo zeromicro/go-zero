@@ -34,6 +34,13 @@ func convert2API(a *ast.AST, importSet map[string]lang.PlaceholderType, is *impo
 	api.importManager = is
 	api.importSet = importSet
 	api.Filename = a.Filename
+	if len(a.Stmts) == 0 {
+		return nil, &token.Diagnostic{
+			Pos:     token.Position{Filename: a.Filename},
+			Code:    "input",
+			Message: fmt.Sprintf("filename: %s, missing input", a.Filename),
+		}
+	}
 	one := a.Stmts[0]
 	syntax, ok := one.(*ast.SyntaxStmt)
 	if !ok {
@@ -209,7 +216,11 @@ func (api *API) checkTypeExprContext(declareContext map[string]placeholder.Type,
 		}
 		_, ok := declareContext[val.Base.Token.Text]
 		if !ok {
-			return ast.SyntaxError(val.Base.Pos(), "unresolved type <%s>", val.Base.Token.Text)
+			return &token.Diagnostic{
+				Pos:     val.Base.Pos(),
+				Code:    "undefined_type",
+				Message: fmt.Sprintf("syntax error: %s unresolved type <%s>", val.Base.Pos(), val.Base.Token.Text),
+			}
 		}
 		return nil
 	case *ast.MapDataType:

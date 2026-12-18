@@ -52,6 +52,7 @@
       },
       "validate": {
         "short": "Validate api file",
+        "json": "Print validation diagnostics as JSON",
         "api": "{{.goctl.api.api}}"
       },
       "kt": {
