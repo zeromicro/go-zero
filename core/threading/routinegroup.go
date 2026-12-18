@@ -2,7 +2,7 @@ package threading
 
 import "sync"
 
-// A RoutineGroup is used to group goroutines together and all wait all goroutines to be done.
+// A RoutineGroup is used to wait for a group of goroutines to finish.
 type RoutineGroup struct {
 	waitGroup sync.WaitGroup
 }
@@ -28,11 +28,8 @@ func (g *RoutineGroup) Run(fn func()) {
 // Don't reference the variables from outside,
 // because outside variables can be changed by other goroutines
 func (g *RoutineGroup) RunSafe(fn func()) {
-	g.waitGroup.Add(1)
-
-	GoSafe(func() {
-		defer g.waitGroup.Done()
-		fn()
+	g.waitGroup.Go(func() {
+		RunSafe(fn)
 	})
 }
 
