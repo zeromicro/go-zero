@@ -1,9 +1,11 @@
 package gen
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/parser"
 	"github.com/zeromicro/go-zero/tools/goctl/util"
@@ -32,26 +34,68 @@ type Key struct {
 	FieldNameJoin Join
 	// Fields describes the fields of table
 	Fields []*parser.Field
+	// Predicate describes the partial index WHERE clause, e.g. "status = 1 AND deleted_at IS NULL"
+	Predicate string
+	// Suffix describes the CamelCase index name appended to generated identifiers
+	// when several unique indexes share the same column set, empty otherwise
+	Suffix string
 }
 
 // Join describes an alias of string slice
 type Join []string
 
 func genCacheKeys(prefix string, table parser.Table) (Key, []Key) {
-	var primaryKey Key
-	primaryKey = genCacheKey(prefix, table.Db, table.Name, []*parser.Field{&table.PrimaryKey.Field})
-	uniqueKey := make([]Key, 0, len(table.UniqueIndex))
-	for _, each := range table.UniqueIndex {
-		uniqueKey = append(uniqueKey, genCacheKey(prefix, table.Db, table.Name, each))
+	primaryKey := genCacheKey(prefix, table.Db, table.Name, []*parser.Field{&table.PrimaryKey.Field}, "")
+
+	// Unique indexes sharing the same column set (e.g. partial indexes with different
+	// WHERE clauses) would otherwise produce identical Go identifiers, so they are
+	// disambiguated with an index-name suffix, both here and in the FindOneByXxx method names.
+	nameCount := make(map[string]int, len(table.UniqueIndex))
+	for _, fields := range table.UniqueIndex {
+		nameCount[columnSetKey(fields)]++
 	}
-	sort.Slice(uniqueKey, func(i, j int) bool {
-		return uniqueKey[i].VarLeft < uniqueKey[j].VarLeft
+
+	uniqueKey := make([]Key, 0, len(table.UniqueIndex))
+	for indexName, fields := range table.UniqueIndex {
+		var suffix string
+		if nameCount[columnSetKey(fields)] > 1 {
+			suffix = indexSuffix(indexName)
+		}
+		key := genCacheKey(prefix, table.Db, table.Name, fields, suffix)
+		key.Predicate = table.UniqueIndexPredicate[indexName]
+		uniqueKey = append(uniqueKey, key)
+	}
+	slices.SortFunc(uniqueKey, func(a, b Key) int {
+		return cmp.Compare(a.VarLeft, b.VarLeft)
 	})
 
 	return primaryKey, uniqueKey
 }
 
-func genCacheKey(prefix string, db, table stringx.String, in []*parser.Field) Key {
+// columnSetKey identifies the columns a unique index is built on, which is what the
+// generated FindOneByXxx method names and cache key identifiers are derived from.
+func columnSetKey(fields []*parser.Field) string {
+	names := make([]string, 0, len(fields))
+	for _, each := range fields {
+		names = append(names, each.Name.Source())
+	}
+	return strings.Join(names, ",")
+}
+
+// indexSuffix converts an index name into a Go identifier suffix. Characters other than
+// letters, digits and underscores are replaced with underscores so that quoted PostgreSQL
+// identifiers such as "idx-active-email" still yield a valid identifier.
+func indexSuffix(indexName string) string {
+	sanitized := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return '_'
+	}, indexName)
+	return stringx.From(sanitized).ToCamel()
+}
+
+func genCacheKey(prefix string, db, table stringx.String, in []*parser.Field, suffix string) Key {
 	var (
 		varLeftJoin, varRightJoin, fieldNameJoin Join
 		varLeft, varRight, varExpression         string
@@ -84,10 +128,20 @@ func genCacheKey(prefix string, db, table stringx.String, in []*parser.Field) Ke
 	keyLeftJoin = append(keyLeftJoin, "key")
 
 	varLeft = util.SafeString(varLeftJoin.Camel().With("").Untitle())
-	varRight = fmt.Sprintf(`"%s"`, varRightJoin.Camel().Untitle().With(":").Source()+":")
+	keyLeft = util.SafeString(keyLeftJoin.Camel().With("").Untitle())
+
+	// Append the index-name suffix to both the Go variable names (varLeft/keyLeft)
+	// and the Redis key prefix value (varRight).
+	suffixPart := ""
+	if suffix != "" {
+		suffixPart = suffix + ":"
+		varLeft += suffix
+		keyLeft += suffix
+	}
+
+	varRight = fmt.Sprintf(`"%s"`, varRightJoin.Camel().Untitle().With(":").Source()+":"+suffixPart)
 	varExpression = fmt.Sprintf(`%s = %s`, varLeft, varRight)
 
-	keyLeft = util.SafeString(keyLeftJoin.Camel().With("").Untitle())
 	keyRight = fmt.Sprintf(`fmt.Sprintf("%s%s", %s, %s)`, "%s", keyRightArgJoin.With(":").Source(), varLeft, keyRightJoin.With(", ").Source())
 	dataKeyRight = fmt.Sprintf(`fmt.Sprintf("%s%s", %s, %s)`, "%s", keyRightArgJoin.With(":").Source(), varLeft, dataRightJoin.With(", ").Source())
 	keyExpression = fmt.Sprintf("%s := %s", keyLeft, keyRight)
@@ -104,6 +158,7 @@ func genCacheKey(prefix string, db, table stringx.String, in []*parser.Field) Ke
 		DataKeyExpression: dataKeyExpression,
 		Fields:            in,
 		FieldNameJoin:     fieldNameJoin,
+		Suffix:            suffix,
 	}
 }
 
