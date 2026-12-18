@@ -15,12 +15,11 @@ import (
 )
 
 const (
-	formKey           = "form"
-	pathKey           = "path"
-	maxMemory         = 32 << 20 // 32MB
-	maxBodyLen        = 8 << 20  // 8MB
-	separator         = ";"
-	tokensInAttribute = 2
+	formKey    = "form"
+	pathKey    = "path"
+	maxMemory  = 32 << 20 // 32MB
+	maxBodyLen = 8 << 20  // 8MB
+	separator  = ";"
 )
 
 var (
@@ -95,17 +94,9 @@ func ParseForm(r *http.Request, v any) error {
 func ParseHeader(headerValue string) map[string]string {
 	ret := make(map[string]string)
 	for field := range strings.SplitSeq(headerValue, separator) {
-		field = strings.TrimSpace(field)
-		if len(field) == 0 {
-			continue
+		if key, value, ok := strings.Cut(strings.TrimSpace(field), "="); ok {
+			ret[key] = value
 		}
-
-		kv := strings.SplitN(field, "=", tokensInAttribute)
-		if len(kv) != tokensInAttribute {
-			continue
-		}
-
-		ret[kv[0]] = kv[1]
 	}
 
 	return ret
