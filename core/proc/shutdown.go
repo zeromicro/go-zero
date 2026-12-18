@@ -84,15 +84,20 @@ func gracefulStop(signals chan os.Signal, sig syscall.Signal) {
 	logx.Infof("Got signal %d, shutting down...", sig)
 	go wrapUpListeners.notifyListeners()
 
-	time.Sleep(wrapUpTime)
+	shutdownLock.Lock()
+	delayTime := wrapUpTime
+	shutdownLock.Unlock()
+
+	time.Sleep(delayTime)
 	go shutdownListeners.notifyListeners()
 
 	shutdownLock.Lock()
+	quitTime := waitTime
 	remainingTime := waitTime - wrapUpTime
 	shutdownLock.Unlock()
 
 	time.Sleep(remainingTime)
-	logx.Infof("Still alive after %v, going to force kill the process...", waitTime)
+	logx.Infof("Still alive after %v, going to force kill the process...", quitTime)
 	_ = syscall.Kill(syscall.Getpid(), sig)
 }
 
