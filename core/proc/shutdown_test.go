@@ -157,6 +157,8 @@ func TestGracefulStopAfterSetup(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GO_ZERO_GRACEFUL_STOP=1", "GORACE=halt_on_error=1")
 	out, err := cmd.CombinedOutput()
 
+	// An unhandled SIGTERM would also terminate the child with the expected signal.
+	assert.Contains(t, string(out), "going to force kill the process")
 	var exitErr *exec.ExitError
 	if assert.ErrorAs(t, err, &exitErr, string(out)) {
 		status := exitErr.Sys().(syscall.WaitStatus)
