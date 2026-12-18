@@ -39,6 +39,8 @@
         "branch": "{{.global.branch}}",
         "style": "{{.global.style}}",
         "test": "Generate test files",
+        "dry-run": "Preview scaffold file actions without writing files",
+        "json": "Print the --dry-run preview as JSON",
         "type-group": "Generate type group files"
       },
       "new": {

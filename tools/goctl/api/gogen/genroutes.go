@@ -2,7 +2,6 @@ package gogen
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -79,16 +78,19 @@ type (
 	}
 )
 
-func genRoutes(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genRoutes(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	var builder strings.Builder
 	groups, err := getRoutes(api)
 	if err != nil {
 		return err
 	}
 
-	templateText, err := pathx.LoadTemplate(category, routesAdditionTemplateFile, routesAdditionTemplate)
-	if err != nil {
-		return err
+	templateText := routesAdditionTemplate
+	if out.preview == nil {
+		templateText, err = pathx.LoadTemplate(category, routesAdditionTemplateFile, routesAdditionTemplate)
+		if err != nil {
+			return err
+		}
 	}
 
 	var hasTimeout bool
@@ -195,11 +197,9 @@ rest.WithPrefix("%s"),`, g.prefix)
 	}
 
 	routeFilename = routeFilename + ".go"
-	filename := path.Join(dir, handlerDir, routeFilename)
-	os.Remove(filename)
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
+		overwrite:       true,
 		subdir:          handlerDir,
 		filename:        routeFilename,
 		templateName:    "routesTemplate",

@@ -13,7 +13,6 @@ import (
 
 	"github.com/gookit/color"
 	"github.com/spf13/cobra"
-	"github.com/zeromicro/go-zero/core/logx"
 	apiformat "github.com/zeromicro/go-zero/tools/goctl/api/format"
 	"github.com/zeromicro/go-zero/tools/goctl/api/parser"
 	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
@@ -42,10 +41,14 @@ var (
 	VarBoolWithTest bool
 	// VarBoolTypeGroup describes whether to group types.
 	VarBoolTypeGroup bool
+	// VarBoolDryRun previews scaffold files without writing them.
+	VarBoolDryRun bool
+	// VarBoolJSON selects JSON output for the preview.
+	VarBoolJSON bool
 )
 
 // GoCommand gen go project files from command line
-func GoCommand(_ *cobra.Command, _ []string) error {
+func GoCommand(cmd *cobra.Command, _ []string) error {
 	apiFile := VarStringAPI
 	dir := VarStringDir
 	namingStyle := VarStringStyle
@@ -53,6 +56,24 @@ func GoCommand(_ *cobra.Command, _ []string) error {
 	remote := VarStringRemote
 	branch := VarStringBranch
 	withTest := VarBoolWithTest
+	if len(apiFile) == 0 {
+		return errors.New("missing -api")
+	}
+	if len(dir) == 0 {
+		return errors.New("missing -dir")
+	}
+
+	if VarBoolJSON && !VarBoolDryRun {
+		return errors.New("--json requires --dry-run")
+	}
+	if VarBoolDryRun {
+		var plan preview
+		out := generator{dir: dir, preview: &plan}
+		if err := out.generate(apiFile, "", namingStyle, withTest); err != nil {
+			return err
+		}
+		return plan.write(cmd.OutOrStdout(), VarBoolJSON)
+	}
 	if len(remote) > 0 {
 		repo, _ := util.CloneIntoGitHome(remote, branch)
 		if len(repo) > 0 {
@@ -63,13 +84,6 @@ func GoCommand(_ *cobra.Command, _ []string) error {
 	if len(home) > 0 {
 		pathx.RegisterGoctlHome(home)
 	}
-	if len(apiFile) == 0 {
-		return errors.New("missing -api")
-	}
-	if len(dir) == 0 {
-		return errors.New("missing -dir")
-	}
-
 	return DoGenProject(apiFile, dir, namingStyle, withTest)
 }
 
@@ -80,6 +94,11 @@ func DoGenProject(apiFile, dir, style string, withTest bool) error {
 
 // DoGenProjectWithModule gen go project files with api file using custom module name
 func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest bool) error {
+	out := generator{dir: dir}
+	return out.generate(apiFile, moduleName, style, withTest)
+}
+
+func (out *generator) generate(apiFile, moduleName, style string, withTest bool) error {
 	api, err := parser.Parse(apiFile)
 	if err != nil {
 		return err
@@ -94,32 +113,61 @@ func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest boo
 		return err
 	}
 
-	logx.Must(pathx.MkdirIfNotExist(dir))
-
 	var rootPkg, projectPkg string
-	if len(moduleName) > 0 {
-		rootPkg, projectPkg, err = golang.GetParentPackageWithModule(dir, moduleName)
-	} else {
-		rootPkg, projectPkg, err = golang.GetParentPackage(dir)
+	if out.preview == nil {
+		if err := pathx.MkdirIfNotExist(out.dir); err != nil {
+			return err
+		}
+		rootPkg, projectPkg, err = golang.GetParentPackageWithModule(out.dir, moduleName)
+		if err != nil {
+			return err
+		}
 	}
-	if err != nil {
+
+	if err := out.genEtc(cfg, api); err != nil {
 		return err
 	}
-
-	logx.Must(genEtc(dir, cfg, api))
-	logx.Must(genConfig(dir, projectPkg, cfg, api))
-	logx.Must(genMain(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genServiceContext(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genTypes(dir, cfg, api))
-	logx.Must(genRoutes(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genHandlers(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genLogic(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genMiddleware(dir, cfg, api))
+	if err := out.genConfig(projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genMain(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genServiceContext(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genTypes(cfg, api); err != nil {
+		return err
+	}
+	if err := out.genRoutes(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genHandlers(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genLogic(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genMiddleware(cfg, api); err != nil {
+		return err
+	}
 	if withTest {
-		logx.Must(genHandlersTest(dir, rootPkg, projectPkg, cfg, api))
-		logx.Must(genLogicTest(dir, rootPkg, projectPkg, cfg, api))
-		logx.Must(genServiceContextTest(dir, rootPkg, projectPkg, cfg, api))
-		logx.Must(genIntegrationTest(dir, rootPkg, projectPkg, cfg, api))
+		if err := out.genHandlersTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+		if err := out.genLogicTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+		if err := out.genServiceContextTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+		if err := out.genIntegrationTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+	}
+
+	if out.preview != nil {
+		return nil
 	}
 
 	if err := backupAndSweep(apiFile); err != nil {

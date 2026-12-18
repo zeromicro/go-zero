@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
+	"path"
 	"strings"
 	"text/template"
 
@@ -15,7 +17,7 @@ import (
 )
 
 type fileGenConfig struct {
-	dir             string
+	overwrite       bool
 	subdir          string
 	filename        string
 	templateName    string
@@ -25,8 +27,19 @@ type fileGenConfig struct {
 	data            any
 }
 
-func genFile(c fileGenConfig) error {
-	fp, created, err := util.MaybeCreateFile(c.dir, c.subdir, c.filename)
+type generator struct {
+	dir     string
+	preview *preview
+}
+
+func (out *generator) genFile(c fileGenConfig) error {
+	if out.preview != nil {
+		return out.preview.record(out.dir, c)
+	}
+	if c.overwrite {
+		_ = os.Remove(path.Join(out.dir, c.subdir, c.filename))
+	}
+	fp, created, err := util.MaybeCreateFile(out.dir, c.subdir, c.filename)
 	if err != nil {
 		return err
 	}

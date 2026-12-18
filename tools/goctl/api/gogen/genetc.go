@@ -18,7 +18,7 @@ const (
 //go:embed etc.tpl
 var etcTemplate string
 
-func genEtc(dir string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genEtc(cfg *config.Config, api *spec.ApiSpec) error {
 	filename, err := format.FileNamingFormat(cfg.NamingFormat, api.Service.Name)
 	if err != nil {
 		return err
@@ -28,8 +28,7 @@ func genEtc(dir string, cfg *config.Config, api *spec.ApiSpec) error {
 	host := "0.0.0.0"
 	port := strconv.Itoa(defaultPort)
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          etcDir,
 		filename:        fmt.Sprintf("%s.yaml", filename),
 		templateName:    "etcTemplate",
