@@ -140,6 +140,7 @@ func (p *Profile) startTraceProfile() {
 	}
 
 	if err := trace.Start(f); err != nil {
+		f.Close()
 		logx.Errorf("profile: could not start trace: %v", err)
 		return
 	}
@@ -147,6 +148,7 @@ func (p *Profile) startTraceProfile() {
 	logx.Infof("profile: trace enabled, %s", fn)
 	p.closers = append(p.closers, func() {
 		trace.Stop()
+		f.Close()
 		logx.Infof("profile: trace disabled, %s", fn)
 	})
 }
