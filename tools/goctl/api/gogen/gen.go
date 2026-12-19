@@ -102,22 +102,23 @@ func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest boo
 	return out.generate(apiFile, moduleName, style, withTest)
 }
 
-func loadAPI(apiFile, style string, quiet bool) (*spec.ApiSpec, *config.Config, error) {
+func parseAPI(apiFile string, quiet bool) (*spec.ApiSpec, error) {
 	if apiFile == "" {
-		return nil, nil, errors.New("missing -api")
+		return nil, errors.New("missing -api")
 	}
-	var api *spec.ApiSpec
-	var err error
 	if quiet && !env.UseExperimental() {
 		// Avoid the legacy file parser's debug output on stdout.
-		data, readErr := os.ReadFile(apiFile)
-		if readErr != nil {
-			return nil, nil, readErr
+		data, err := os.ReadFile(apiFile)
+		if err != nil {
+			return nil, err
 		}
-		api, err = parser.ParseContent(string(data), apiFile)
-	} else {
-		api, err = parser.Parse(apiFile)
+		return parser.ParseContent(string(data), apiFile)
 	}
+	return parser.Parse(apiFile)
+}
+
+func loadAPI(apiFile, style string, quiet bool) (*spec.ApiSpec, *config.Config, error) {
+	api, err := parseAPI(apiFile, quiet)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -58,6 +58,30 @@ in the `accounts` group with prefix `/v1` can produce this result.
 If inspection fails, the command exits with status 1 and `--json` prints an
 `error` message. Use `goctl api validate --json` for source diagnostics.
 
+## Inspect a request or response type
+
+```sh
+goctl api inspect --api demo.api --type Request --json
+```
+
+Use the exact declaration name from the API file or its imports. For a
+route returning `[]User`, use `--type User`. Omit `--json` for a table.
+
+```json
+{
+  "name": "Request",
+  "fields": [
+    {"name": "Id", "type": "int64", "tag": "path:\"id\""},
+    {"name": "Items", "type": "[]Item", "tag": "json:\"items,optional\""}
+  ]
+}
+```
+
+Fields appear in declaration order. An embedded field has an empty name.
+Tags retain their options without the surrounding backticks. Named types
+stay as references, so you can inspect `Item` separately. A missing type
+exits with status 1.
+
 ## Validate an API from a script
 
 ```sh

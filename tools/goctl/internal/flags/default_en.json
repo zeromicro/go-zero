@@ -44,10 +44,11 @@
         "type-group": "Generate type group files"
       },
       "inspect": {
-        "short": "List API routes and expected Go handler and logic files without generating code",
+        "short": "Inspect API routes or a named type without generating code",
         "api": "{{.goctl.api.api}}",
         "style": "{{.global.style}}",
-        "json": "Print route details as JSON"
+        "type": "Show the declared fields of one named type, including imported types",
+        "json": "Print route or type details as JSON"
       },
       "new": {
         "short": "Fast create api service",

@@ -86,6 +86,7 @@ func init() {
 
 	inspectCmdFlags.String("api", "", "")
 	inspectCmdFlags.String("style", config.DefaultFormat, "")
+	inspectCmdFlags.String("type", "", "")
 	inspectCmdFlags.Bool("json", false, "")
 
 	javaCmdFlags.StringVar(&javagen.VarStringDir, "dir")

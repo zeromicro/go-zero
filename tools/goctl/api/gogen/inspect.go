@@ -33,24 +33,44 @@ type routeInfo struct {
 	LogicFile   string           `json:"logicFile"`
 }
 
-// InspectCommand lists routes and the Go files that api go would generate.
+type typeInfo struct {
+	Name   string      `json:"name"`
+	Fields []fieldInfo `json:"fields"`
+}
+
+type fieldInfo struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Tag  string `json:"tag"`
+}
+
+// InspectCommand lists routes and their expected Go files or the fields of one type.
 func InspectCommand(cmd *cobra.Command, _ []string) error {
 	flags := cmd.Flags()
 	filename, _ := flags.GetString("api")
 	style, _ := flags.GetString("style")
 	asJSON, _ := flags.GetBool("json")
-	report, err := inspectAPI(filename, style)
 	out := cmd.OutOrStdout()
+	if flags.Changed("type") {
+		name, _ := flags.GetString("type")
+		report, err := inspectType(filename, name)
+		if asJSON {
+			return writeInspectionJSON(cmd, report, err)
+		}
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "FIELD\tTYPE\tTAG")
+		for _, f := range report.Fields {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", f.Name, f.Type, f.Tag)
+		}
+		return w.Flush()
+	}
+
+	report, err := inspectAPI(filename, style)
 	if asJSON {
-		if err == nil {
-			return json.NewEncoder(out).Encode(report)
-		}
-		cmd.SilenceUsage = true
-		if writeErr := json.NewEncoder(out).Encode(map[string]string{"error": err.Error()}); writeErr != nil {
-			return writeErr
-		}
-		cmd.SilenceErrors = true
-		return err
+		return writeInspectionJSON(cmd, report, err)
 	}
 	if err != nil {
 		return err
@@ -61,6 +81,45 @@ func InspectCommand(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Method, r.Path, r.HandlerFile, r.LogicFile)
 	}
 	return w.Flush()
+}
+
+func writeInspectionJSON(cmd *cobra.Command, report any, err error) error {
+	out := cmd.OutOrStdout()
+	if err == nil {
+		return json.NewEncoder(out).Encode(report)
+	}
+	cmd.SilenceUsage = true
+	if writeErr := json.NewEncoder(out).Encode(map[string]string{"error": err.Error()}); writeErr != nil {
+		return writeErr
+	}
+	cmd.SilenceErrors = true
+	return err
+}
+
+func inspectType(filename, name string) (*typeInfo, error) {
+	if name == "" {
+		return nil, fmt.Errorf("missing type name")
+	}
+	api, err := parseAPI(filename, true)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range api.Types {
+		decl, ok := t.(spec.DefineStruct)
+		if !ok || decl.Name() != name {
+			continue
+		}
+		fields := make([]fieldInfo, 0, len(decl.Members))
+		for _, m := range decl.Members {
+			fields = append(fields, fieldInfo{
+				Name: m.Name,
+				Type: m.Type.Name(),
+				Tag:  strings.Trim(m.Tag, "`"),
+			})
+		}
+		return &typeInfo{Name: name, Fields: fields}, nil
+	}
+	return nil, fmt.Errorf("type %q not found", name)
 }
 
 func inspectAPI(filename, style string) (*inspection, error) {

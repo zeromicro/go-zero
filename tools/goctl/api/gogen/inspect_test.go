@@ -14,11 +14,17 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 )
 
-func inspectCommand(file, style string, asJSON bool, out io.Writer) error {
+func inspectCommand(file, style string, asJSON bool, out io.Writer, typeName ...string) error {
 	cmd := &cobra.Command{}
 	cmd.Flags().String("api", file, "")
 	cmd.Flags().String("style", style, "")
 	cmd.Flags().Bool("json", asJSON, "")
+	if len(typeName) > 0 {
+		cmd.Flags().String("type", "", "")
+		if err := cmd.Flags().Set("type", typeName[0]); err != nil {
+			return err
+		}
+	}
 	cmd.SetOut(out)
 	return InspectCommand(cmd, nil)
 }
@@ -163,5 +169,59 @@ func TestInspectRouteSource(t *testing.T) {
 			require.Equal(t, spec.RouteSource{File: filepath.Join(root, "api/nested/other.api"), Line: 3}, got.Routes[1].Source)
 			require.Equal(t, spec.RouteSource{File: filepath.Join(root, "api/demo.api"), Line: 4}, got.Routes[2].Source)
 		})
+	}
+}
+
+func TestInspectType(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "service.api")
+	files := map[string]string{
+		"service.api": "import \"types.api\"\nservice demo-api {\n @handler Create\n post /orders (CreateReq)\n}\n",
+		"types.api": `import "common.api"
+type (
+	CreateReq {
+		Base
+		Items []Item ` + "`json:\"items,optional\"`" + `
+		Count int ` + "`json:\"count,range=[1:100]\"`" + `
+		Meta map[string]string
+		Owner *Item
+	}
+	Empty {}
+)
+`,
+		"common.api":    "type Base {\n Id int64\n}\ntype Item {\n Name string\n}\n",
+		"unrelated.api": "type CreateReq {\n Other bool\n}\n",
+	}
+	for name, data := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0644))
+	}
+	for _, mode := range []string{env.ExperimentalOn, env.ExperimentalOff} {
+		t.Run(mode, func(t *testing.T) {
+			env.Set(t, env.GoctlExperimental, mode)
+			var buf bytes.Buffer
+			require.NoError(t, inspectCommand(file, "gozero", true, &buf, "CreateReq"))
+			require.JSONEq(t, `{"name":"CreateReq","fields":[
+				{"name":"","type":"Base","tag":""},
+				{"name":"Items","type":"[]Item","tag":"json:\"items,optional\""},
+				{"name":"Count","type":"int","tag":"json:\"count,range=[1:100]\""},
+				{"name":"Meta","type":"map[string]string","tag":""},
+				{"name":"Owner","type":"*Item","tag":""}
+			]}`, buf.String())
+			buf.Reset()
+			require.NoError(t, inspectCommand(file, "gozero", false, &buf, "Item"))
+			require.Contains(t, buf.String(), "Name")
+			require.Contains(t, buf.String(), "string")
+			buf.Reset()
+			require.NoError(t, inspectCommand(filepath.Join(dir, "types.api"), "gozero", true, &buf, "Empty"))
+			require.JSONEq(t, `{"name":"Empty","fields":[]}`, buf.String())
+			require.ErrorContains(t, inspectCommand(file, "", false, io.Discard, "item"), "not found")
+			require.ErrorContains(t, inspectCommand(file, "", false, io.Discard, ""), "missing type name")
+			require.ErrorContains(t, inspectCommand(filepath.Join(dir, "missing.api"), "", false, io.Discard, "Item"), "missing.api")
+		})
+	}
+	for name, data := range files {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		require.NoError(t, err)
+		require.Equal(t, data, string(got))
 	}
 }
