@@ -2,10 +2,10 @@ package ast
 
 import (
 	"fmt"
-	"path"
 	"sort"
 
 	"github.com/zeromicro/go-zero/tools/goctl/api/parser/g4/gen/api"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 )
 
 const (
@@ -67,7 +67,7 @@ func (v *ApiVisitor) acceptService(root, final *Api) {
 			}
 		}
 		for _, route := range service.ServiceApi.ServiceRoute {
-			uniqueRoute := fmt.Sprintf("%s %s", route.Route.Method.Text(), path.Join(prefix, route.Route.Path.Text()))
+			uniqueRoute := fmt.Sprintf("%s %s", route.Route.Method.Text(), spec.JoinRoutePath(prefix, route.Route.Path.Text()))
 			if _, ok := final.routeM[uniqueRoute]; ok {
 				v.panic(route.Route.Method, fmt.Sprintf("duplicate route '%s'", uniqueRoute))
 			}

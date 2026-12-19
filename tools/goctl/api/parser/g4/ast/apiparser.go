@@ -3,12 +3,12 @@ package ast
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/zeromicro/antlr"
 	"github.com/zeromicro/go-zero/tools/goctl/api/parser/g4/gen/api"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	"github.com/zeromicro/go-zero/tools/goctl/util/console"
 )
 
@@ -237,7 +237,7 @@ func (p *Parser) storeVerificationInfo(api *Api) {
 			if handler.IsNotNil() {
 				handlerName := handler.Text()
 				p.handlerMap[handlerName] = Holder
-				route := fmt.Sprintf("%s://%s", g.Route.Method.Text(), path.Join(prefix, g.Route.Path.Text()))
+				route := fmt.Sprintf("%s %s", g.Route.Method.Text(), spec.JoinRoutePath(prefix, g.Route.Path.Text()))
 				p.routeMap[route] = Holder
 			}
 		}
@@ -313,10 +313,10 @@ func (p *Parser) duplicateRouteCheck(nestedApi *Api) error {
 					nestedApi.LinePrefix, handler.Line(), handler.Column(), handlerKey)
 			}
 
-			routeKey := fmt.Sprintf("%s://%s", r.Route.Method.Text(), path.Join(prefix, r.Route.Path.Text()))
+			routeKey := fmt.Sprintf("%s %s", r.Route.Method.Text(), spec.JoinRoutePath(prefix, r.Route.Path.Text()))
 			if _, ok := p.routeMap[routeKey]; ok {
 				return fmt.Errorf("%s line %d:%d duplicate route '%s'",
-					nestedApi.LinePrefix, r.Route.Method.Line(), r.Route.Method.Column(), r.Route.Method.Text()+" "+r.Route.Path.Text())
+					nestedApi.LinePrefix, r.Route.Method.Line(), r.Route.Method.Column(), routeKey)
 			}
 		}
 	}
