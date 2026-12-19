@@ -31,6 +31,7 @@ type fileGenConfig struct {
 type generator struct {
 	dir    string
 	report *generationReport
+	drift  []string // non-nil in read-only check mode
 }
 
 func (out *generator) genFile(c fileGenConfig) error {
@@ -43,6 +44,9 @@ func (out *generator) genFile(c fileGenConfig) error {
 	exists := err == nil
 	if exists && info.IsDir() {
 		return fmt.Errorf("%s is a directory", filename)
+	}
+	if out.drift != nil {
+		return out.checkFile(name, filename, info, c)
 	}
 	if exists && !c.overwrite {
 		if out.report != nil {

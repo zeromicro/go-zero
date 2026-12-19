@@ -91,6 +91,29 @@ including imported files, and one-based line and column numbers when available.
 Columns count Unicode code points. The legacy parser can return a general
 validation message without a location.
 
+## Check generated Go files
+
+```sh
+goctl api go --api demo.api --dir service --check
+```
+
+Run this in an existing Go module to find changes that still need generation.
+For example, changing a route path in a valid, formatted API can leave
+`internal/handler/routes.go` out of date.
+
+The check lists missing files and compares existing routes and types byte
+for byte with what goctl would generate. It skips the contents of files
+that generation preserves, including your business logic. It leaves the
+project and API file untouched and does not look for obsolete files.
+
+Paths on stdout are sorted and relative to `--dir`. Exit status is 0 when
+the files match and 1 for differences or errors. Errors go to stderr.
+
+Use the same goctl version, local templates (`--home`), `--style`,
+`--type-group` and `--test` settings as generation. Version headers count
+as differences. The check requires an existing output directory and does
+not accept `--remote` or `--json`.
+
 ## Report generated Go files
 
 ```sh
