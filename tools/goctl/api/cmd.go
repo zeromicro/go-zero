@@ -79,6 +79,7 @@ func init() {
 	goCmdFlags.StringVar(&gogen.VarStringHome, "home")
 	goCmdFlags.StringVar(&gogen.VarStringRemote, "remote")
 	goCmdFlags.StringVar(&gogen.VarStringBranch, "branch")
+	goCmdFlags.Bool("check", false, "")
 	goCmdFlags.Bool("json", false, "")
 	goCmdFlags.BoolVar(&gogen.VarBoolWithTest, "test")
 	goCmdFlags.BoolVar(&gogen.VarBoolTypeGroup, "type-group")
