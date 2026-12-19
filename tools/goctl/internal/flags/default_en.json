@@ -39,6 +39,7 @@
         "branch": "{{.global.branch}}",
         "style": "{{.global.style}}",
         "test": "Generate test files",
+        "json": "Report created, regenerated and preserved scaffold files as JSON",
         "type-group": "Generate type group files"
       },
       "new": {

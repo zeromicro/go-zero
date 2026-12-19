@@ -37,7 +37,7 @@ func CloneIntoGitHome(url, branch string) (dir string, err error) {
 	args = append(args, url, dir)
 	cmd := exec.Command(path, args...)
 	cmd.Env = os.Environ()
-	cmd.Stdout = os.Stdout
+	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	err = cmd.Run()
 	return

@@ -34,3 +34,30 @@ Use `code` to classify errors (`input`, `syntax`, `duplicate_declaration`,
 reports the source file, including imported files, and one-based line and
 column numbers when available. Columns count Unicode code points. The legacy
 parser can return a general validation message without a location.
+
+## Report generated Go files
+
+```sh
+goctl api go --api demo.api --dir service --json
+```
+
+This runs generation and prints one JSON object on stdout. For example,
+adding an endpoint to an existing service can produce a report like this.
+
+```json
+{
+  "success": true,
+  "created": ["internal/handler/listhandler.go", "internal/logic/listlogic.go"],
+  "regenerated": ["internal/handler/routes.go", "internal/types/types.go"],
+  "preserved": ["demo.go", "etc/demo-api.yaml", "internal/config/config.go", "internal/svc/servicecontext.go"]
+}
+```
+
+Paths are sorted within each list and relative to `--dir`. Use `created` to
+find new logic files. `regenerated` lists existing files goctl rewrote, even
+when their contents stayed identical. `preserved` lists scaffold files goctl
+left untouched. The lists exclude module setup, API formatting and backups.
+
+On a generation error, goctl exits with status 1 and reports `success: false`,
+an `error` message and any completed file operations. Earlier writes remain
+on disk.

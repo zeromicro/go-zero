@@ -15,10 +15,10 @@ import (
 //go:embed logic_test.tpl
 var logicTestTemplate string
 
-func genLogicTest(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genLogicTest(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	for _, g := range api.Service.Groups {
 		for _, r := range g.Routes {
-			err := genLogicTestByRoute(dir, rootPkg, projectPkg, cfg, g, r)
+			err := out.genLogicTestByRoute(rootPkg, projectPkg, cfg, g, r)
 			if err != nil {
 				return err
 			}
@@ -27,7 +27,7 @@ func genLogicTest(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec
 	return nil
 }
 
-func genLogicTestByRoute(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
+func (out *generator) genLogicTestByRoute(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
 	logic := getLogicName(route)
 	goFile, err := format.FileNamingFormat(cfg.NamingFormat, logic)
 	if err != nil {
@@ -53,8 +53,7 @@ func genLogicTestByRoute(dir, rootPkg, projectPkg string, cfg *config.Config, gr
 	}
 
 	subDir := getLogicFolderPath(group, route)
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          subDir,
 		filename:        goFile + "_test.go",
 		templateName:    "logicTestTemplate",
