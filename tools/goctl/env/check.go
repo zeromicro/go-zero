@@ -1,7 +1,9 @@
 package env
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -37,28 +39,23 @@ var bins = []bin{
 	},
 }
 
-func check(_ *cobra.Command, _ []string) error {
+func check(cmd *cobra.Command, _ []string) error {
+	cmd.SilenceUsage = true
 	return Prepare(boolVarInstall, boolVarForce, boolVarVerbose)
 }
 
-func Prepare(install, force, verbose bool) error {
+// Prepare checks the protobuf tools and optionally installs missing ones.
+func Prepare(install, force, verbose bool) (err error) {
 	log := console.NewColorConsole(verbose)
-	pending := true
 	log.Info("[goctl-env]: preparing to check env")
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error("%+v", p)
-			return
-		}
-		if pending {
-			log.Success("\n[goctl-env]: congratulations! your goctl environment is ready!")
-		} else {
-			log.Error(`
-[goctl-env]: check env finish, some dependencies is not found in PATH, you can execute
-command 'goctl env check --install' to install it, for details, please execute command 
-'goctl env check --help'`)
+			err = fmt.Errorf("checking goctl environment: %v", p)
 		}
 	}()
+
+	var missing []string
+	var failures []error
 	for _, e := range bins {
 		time.Sleep(200 * time.Millisecond)
 		log.Info("")
@@ -73,8 +70,7 @@ command 'goctl env check --install' to install it, for details, please execute c
 				log.Info("[goctl-env]: preparing to install %q", e.name)
 				path, err := e.get(env.Get(env.GoctlCache))
 				if err != nil {
-					log.Error("[goctl-env]: an error interrupted the installation: %+v", err)
-					pending = false
+					failures = append(failures, fmt.Errorf("install %s: %w", e.name, err))
 				} else {
 					log.Success("[goctl-env]: %q is already installed in %q", e.name, path)
 				}
@@ -86,14 +82,16 @@ command 'goctl env check --install' to install it, for details, please execute c
 			console.Info("[goctl-env]: do you want to install %q [y: YES, n: No]", e.name)
 			for {
 				var in string
-				fmt.Scanln(&in)
+				if _, err := fmt.Scanln(&in); errors.Is(err, io.EOF) {
+					return fmt.Errorf("install %s: %w", e.name, err)
+				}
 				var brk bool
 				switch {
 				case strings.EqualFold(in, "y"):
 					install()
 					brk = true
 				case strings.EqualFold(in, "n"):
-					pending = false
+					missing = append(missing, e.name)
 					console.Info("[goctl-env]: %q installation is ignored", e.name)
 					brk = true
 				default:
@@ -104,8 +102,15 @@ command 'goctl env check --install' to install it, for details, please execute c
 				}
 			}
 		} else {
-			pending = false
+			missing = append(missing, e.name)
 		}
 	}
+	if len(missing) > 0 {
+		failures = append(failures, fmt.Errorf("missing dependencies: %s. Run 'goctl env check --install' to install them", strings.Join(missing, ", ")))
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
+	}
+	log.Success("\n[goctl-env]: congratulations! your goctl environment is ready!")
 	return nil
 }
