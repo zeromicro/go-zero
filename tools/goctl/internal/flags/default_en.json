@@ -40,6 +40,7 @@
         "branch": "{{.global.branch}}",
         "style": "{{.global.style}}",
         "test": "Generate test files",
+        "check": "List missing or outdated files and exit 1 without writing changes",
         "json": "Report created, regenerated and preserved scaffold files as JSON",
         "type-group": "Generate type group files"
       },

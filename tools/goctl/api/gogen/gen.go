@@ -49,6 +49,9 @@ var (
 func GoCommand(cmd *cobra.Command, _ []string) error {
 	out := generator{dir: VarStringDir}
 	asJSON, _ := cmd.Flags().GetBool("json")
+	if check, _ := cmd.Flags().GetBool("check"); check {
+		return out.check(cmd, asJSON)
+	}
 	if asJSON {
 		out.report = &generationReport{
 			Created:     []string{},
@@ -152,6 +155,25 @@ func (out *generator) generate(apiFile, moduleName, style string, withTest bool)
 		return err
 	}
 
+	if err := out.generateFiles(rootPkg, projectPkg, cfg, api, withTest); err != nil {
+		return err
+	}
+
+	if err := backupAndSweep(apiFile); err != nil {
+		return err
+	}
+
+	if err := apiformat.ApiFormatByPath(apiFile, false); err != nil {
+		return err
+	}
+
+	if out.report == nil {
+		fmt.Println(color.Green.Render("Done."))
+	}
+	return nil
+}
+
+func (out *generator) generateFiles(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec, withTest bool) error {
 	if err := out.genEtc(cfg, api); err != nil {
 		return err
 	}
@@ -194,17 +216,6 @@ func (out *generator) generate(apiFile, moduleName, style string, withTest bool)
 		}
 	}
 
-	if err := backupAndSweep(apiFile); err != nil {
-		return err
-	}
-
-	if err := apiformat.ApiFormatByPath(apiFile, false); err != nil {
-		return err
-	}
-
-	if out.report == nil {
-		fmt.Println(color.Green.Render("Done."))
-	}
 	return nil
 }
 
