@@ -172,6 +172,7 @@ func StartProfile() Stopper {
 		return noopStopper
 	}
 
+	snapshotFlightRecorder()
 	var prof Profile
 	prof.startCpuProfile()
 	prof.startMemProfile()
