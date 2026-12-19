@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/zeromicro/go-zero/tools/goctl/rpc/parser"
-	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/console"
 	"github.com/zeromicro/go-zero/tools/goctl/util/ctx"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
@@ -74,21 +73,14 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		return err
 	}
 
+	if err := PrepareTemplates(zctx.TemplateHome, zctx.TemplateRemote, zctx.TemplateBranch); err != nil {
+		return err
+	}
+
 	for _, dir := range []string{zctx.GoOutput, zctx.GrpcOutput, abs} {
 		if err := pathx.MkdirIfNotExist(dir); err != nil {
 			return err
 		}
-	}
-
-	home := zctx.TemplateHome
-	if zctx.TemplateRemote != "" {
-		repo, _ := util.CloneIntoGitHome(zctx.TemplateRemote, zctx.TemplateBranch)
-		if repo != "" {
-			home = repo
-		}
-	}
-	if home != "" {
-		pathx.RegisterGoctlHome(home)
 	}
 
 	err = g.Prepare()

@@ -145,3 +145,40 @@ func TestProtocClientOnlyCompiles(t *testing.T) {
 		})
 	}
 }
+
+func TestRPCRemoteCloneFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"new", []string{"new", "demo"}},
+		{"protoc", []string{"protoc", "demo.proto", "--go_out=pb", "--go-grpc_out=pb", "--zrpc_out=service"}},
+		{"rpc", []string{"--o", "out.proto"}},
+		{"template", []string{"template", "--o", "out.proto"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, home := t.TempDir(), t.TempDir()
+			const source = `syntax = "proto3";
+package demo;
+option go_package = "./pb";
+message Request {}
+message Reply {}
+service Demo { rpc Ping(Request) returns (Reply); }
+`
+			require.NoError(t, os.WriteFile(filepath.Join(root, "demo.proto"), []byte(source), 0644))
+			remote := filepath.Join(root, "missing.git")
+			cmd := rpcCommand(t, root, append(tc.args, "--remote="+remote)...)
+			cmd.Env = append(cmd.Env, "HOME="+home, "USERPROFILE="+home)
+			output, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit, "%s", output)
+			require.Equal(t, 1, exit.ExitCode())
+			require.Contains(t, string(output), "clone RPC templates")
+			require.NotContains(t, string(output), "Done.")
+			entries, err := os.ReadDir(root)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			require.Equal(t, "demo.proto", entries[0].Name())
+		})
+	}
+}
