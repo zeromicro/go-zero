@@ -21,12 +21,13 @@ import (
 
 var (
 	// Cmd describes an api command.
-	Cmd       = cobrax.NewCommand("api", cobrax.WithRunE(apigen.CreateApiTemplate))
-	dartCmd   = cobrax.NewCommand("dart", cobrax.WithRunE(dartgen.DartCommand))
-	docCmd    = cobrax.NewCommand("doc", cobrax.WithRunE(docgen.DocCommand))
-	formatCmd = cobrax.NewCommand("format", cobrax.WithRunE(format.GoFormatApi))
-	goCmd     = cobrax.NewCommand("go", cobrax.WithRunE(gogen.GoCommand))
-	newCmd    = cobrax.NewCommand("new", cobrax.WithRunE(new.CreateServiceCommand),
+	Cmd        = cobrax.NewCommand("api", cobrax.WithRunE(apigen.CreateApiTemplate))
+	dartCmd    = cobrax.NewCommand("dart", cobrax.WithRunE(dartgen.DartCommand))
+	docCmd     = cobrax.NewCommand("doc", cobrax.WithRunE(docgen.DocCommand))
+	formatCmd  = cobrax.NewCommand("format", cobrax.WithRunE(format.GoFormatApi))
+	goCmd      = cobrax.NewCommand("go", cobrax.WithRunE(gogen.GoCommand))
+	inspectCmd = cobrax.NewCommand("inspect", cobrax.WithRunE(gogen.InspectCommand), cobrax.WithArgs(cobra.NoArgs))
+	newCmd     = cobrax.NewCommand("new", cobrax.WithRunE(new.CreateServiceCommand),
 		cobrax.WithArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)))
 	validateCmd = cobrax.NewCommand("validate", cobrax.WithRunE(validate.GoValidateApi))
 	javaCmd     = cobrax.NewCommand("java", cobrax.WithRunE(javagen.JavaCommand), cobrax.WithHidden())
@@ -43,6 +44,7 @@ func init() {
 		docCmdFlags      = docCmd.Flags()
 		formatCmdFlags   = formatCmd.Flags()
 		goCmdFlags       = goCmd.Flags()
+		inspectCmdFlags  = inspectCmd.Flags()
 		javaCmdFlags     = javaCmd.Flags()
 		ktCmdFlags       = ktCmd.Flags()
 		newCmdFlags      = newCmd.Flags()
@@ -81,6 +83,10 @@ func init() {
 	goCmdFlags.BoolVar(&gogen.VarBoolTypeGroup, "type-group")
 	goCmdFlags.StringVarWithDefaultValue(&gogen.VarStringStyle, "style", config.DefaultFormat)
 
+	inspectCmdFlags.String("api", "", "")
+	inspectCmdFlags.String("style", config.DefaultFormat, "")
+	inspectCmdFlags.Bool("json", false, "")
+
 	javaCmdFlags.StringVar(&javagen.VarStringDir, "dir")
 	javaCmdFlags.StringVar(&javagen.VarStringAPI, "api")
 
@@ -114,5 +120,5 @@ func init() {
 	validateCmdFlags.Bool("json", false, "")
 
 	// Add sub-commands
-	Cmd.AddCommand(dartCmd, docCmd, formatCmd, goCmd, javaCmd, ktCmd, newCmd, pluginCmd, tsCmd, validateCmd, swaggerCmd)
+	Cmd.AddCommand(dartCmd, docCmd, formatCmd, goCmd, inspectCmd, javaCmd, ktCmd, newCmd, pluginCmd, tsCmd, validateCmd, swaggerCmd)
 }

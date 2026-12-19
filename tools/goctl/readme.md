@@ -4,6 +4,44 @@ English | [简体中文](readme-cn.md) | [한국어](readme-ko.md)
 
 Read document at https://go-zero.dev/docs/tutorials/cli/overview
 
+## Find the Go files for a route
+
+```sh
+goctl api inspect --api demo.api
+goctl api inspect --api demo.api --style go_zero --json
+```
+
+Inspection reads the specification and its imports without generating code
+or formatting files. The table shows HTTP methods, paths with server prefixes
+applied, and expected Go handler and logic files. Use the same `--style` as
+`goctl api go` (default `gozero`). Paths are relative to the generation
+directory. Inspection does not check whether the files exist.
+
+The JSON report sorts routes by path and then method. For example, a route
+in the `accounts` group with prefix `/v1` can produce this result.
+
+```json
+{
+  "service": "demo-api",
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/users/:id",
+      "group": "accounts",
+      "handler": "GetUserHandler",
+      "request": "Request",
+      "response": "Reply",
+      "middleware": ["Trace"],
+      "handlerFile": "internal/handler/accounts/get_user_handler.go",
+      "logicFile": "internal/logic/accounts/get_user_logic.go"
+    }
+  ]
+}
+```
+
+If inspection fails, the command exits with status 1 and `--json` prints an
+`error` message. Use `goctl api validate --json` for source diagnostics.
+
 ## Validate an API from a script
 
 ```sh

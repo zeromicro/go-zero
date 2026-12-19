@@ -1,0 +1,104 @@
+package gogen
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
+	"github.com/zeromicro/go-zero/tools/goctl/util/format"
+)
+
+type inspection struct {
+	Service string      `json:"service"`
+	Routes  []routeInfo `json:"routes"`
+}
+
+type routeInfo struct {
+	Method      string   `json:"method"`
+	Path        string   `json:"path"`
+	Group       string   `json:"group"`
+	Handler     string   `json:"handler"`
+	Request     string   `json:"request"`
+	Response    string   `json:"response"`
+	Middleware  []string `json:"middleware"`
+	HandlerFile string   `json:"handlerFile"`
+	LogicFile   string   `json:"logicFile"`
+}
+
+// InspectCommand lists routes and the Go files that api go would generate.
+func InspectCommand(cmd *cobra.Command, _ []string) error {
+	flags := cmd.Flags()
+	filename, _ := flags.GetString("api")
+	style, _ := flags.GetString("style")
+	asJSON, _ := flags.GetBool("json")
+	report, err := inspectAPI(filename, style)
+	out := cmd.OutOrStdout()
+	if asJSON {
+		if err == nil {
+			return json.NewEncoder(out).Encode(report)
+		}
+		cmd.SilenceUsage = true
+		if writeErr := json.NewEncoder(out).Encode(map[string]string{"error": err.Error()}); writeErr != nil {
+			return writeErr
+		}
+		cmd.SilenceErrors = true
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "METHOD\tPATH\tHANDLER FILE\tLOGIC FILE")
+	for _, r := range report.Routes {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Method, r.Path, r.HandlerFile, r.LogicFile)
+	}
+	return w.Flush()
+}
+
+func inspectAPI(filename, style string) (*inspection, error) {
+	api, cfg, err := loadAPI(filename, style, true)
+	if err != nil {
+		return nil, err
+	}
+	result := &inspection{Service: api.Service.Name, Routes: []routeInfo{}}
+	for _, g := range api.Service.Groups {
+		middleware := []string{}
+		for m := range strings.SplitSeq(g.GetAnnotation("middleware"), ",") {
+			if name := strings.TrimSpace(m); name != "" {
+				middleware = append(middleware, name)
+			}
+		}
+		for _, r := range g.Routes {
+			dir := getHandlerFolderPath(g, r)
+			_, handler, err := handlerFileName(cfg.NamingFormat, dir, r)
+			if err != nil {
+				return nil, err
+			}
+			logic, err := format.FileNamingFormat(cfg.NamingFormat, getLogicName(r))
+			if err != nil {
+				return nil, err
+			}
+			result.Routes = append(result.Routes, routeInfo{
+				Method:      strings.ToUpper(r.Method),
+				Path:        spec.JoinRoutePath(g.GetAnnotation(spec.RoutePrefixKey), r.Path),
+				Group:       routeGroup(g, r),
+				Handler:     r.Handler,
+				Request:     r.RequestTypeName(),
+				Response:    r.ResponseTypeName(),
+				Middleware:  middleware,
+				HandlerFile: path.Join(dir, handler+".go"),
+				LogicFile:   path.Join(getLogicFolderPath(g, r), logic+".go"),
+			})
+		}
+	}
+	slices.SortFunc(result.Routes, func(a, b routeInfo) int {
+		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Method, b.Method))
+	})
+	return result, nil
+}

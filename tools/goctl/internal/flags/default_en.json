@@ -42,6 +42,12 @@
         "json": "Report created, regenerated and preserved scaffold files as JSON",
         "type-group": "Generate type group files"
       },
+      "inspect": {
+        "short": "List API routes and expected Go handler and logic files without generating code",
+        "api": "{{.goctl.api.api}}",
+        "style": "{{.global.style}}",
+        "json": "Print route details as JSON"
+      },
       "new": {
         "short": "Fast create api service",
         "Example": "goctl api new [options] service-name",

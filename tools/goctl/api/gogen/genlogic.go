@@ -100,16 +100,7 @@ func (out *generator) genLogicByRoute(rootPkg, projectPkg string, cfg *config.Co
 }
 
 func getLogicFolderPath(group spec.Group, route spec.Route) string {
-	folder := route.GetAnnotation(groupProperty)
-	if len(folder) == 0 {
-		folder = group.GetAnnotation(groupProperty)
-		if len(folder) == 0 {
-			return logicDir
-		}
-	}
-	folder = strings.TrimPrefix(folder, "/")
-	folder = strings.TrimSuffix(folder, "/")
-	return path.Join(logicDir, folder)
+	return path.Join(logicDir, routeGroup(group, route))
 }
 
 func genLogicImports(route spec.Route, parentPkg string) string {

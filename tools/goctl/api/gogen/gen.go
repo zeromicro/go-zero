@@ -102,33 +102,45 @@ func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest boo
 	return out.generate(apiFile, moduleName, style, withTest)
 }
 
-func (out *generator) generate(apiFile, moduleName, style string, withTest bool) error {
+func loadAPI(apiFile, style string, quiet bool) (*spec.ApiSpec, *config.Config, error) {
+	if apiFile == "" {
+		return nil, nil, errors.New("missing -api")
+	}
 	var api *spec.ApiSpec
 	var err error
-	if out.report != nil && !env.UseExperimental() {
+	if quiet && !env.UseExperimental() {
 		// Avoid the legacy file parser's debug output on stdout.
 		data, readErr := os.ReadFile(apiFile)
 		if readErr != nil {
-			return readErr
+			return nil, nil, readErr
 		}
 		api, err = parser.ParseContent(string(data), apiFile)
 	} else {
 		api, err = parser.Parse(apiFile)
 	}
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	if err := api.Validate(); err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	cfg, err := config.NewConfig(style)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
 	if err := checkHandlerFiles(cfg.NamingFormat, api); err != nil {
+		return nil, nil, err
+	}
+
+	return api, cfg, nil
+}
+
+func (out *generator) generate(apiFile, moduleName, style string, withTest bool) error {
+	api, cfg, err := loadAPI(apiFile, style, out.report != nil)
+	if err != nil {
 		return err
 	}
 

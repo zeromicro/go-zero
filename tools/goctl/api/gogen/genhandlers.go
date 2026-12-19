@@ -141,19 +141,16 @@ func getHandlerBaseName(route spec.Route) (string, error) {
 	return handler, nil
 }
 
-func getHandlerFolderPath(group spec.Group, route spec.Route) string {
+func routeGroup(group spec.Group, route spec.Route) string {
 	folder := route.GetAnnotation(groupProperty)
-	if len(folder) == 0 {
+	if folder == "" {
 		folder = group.GetAnnotation(groupProperty)
-		if len(folder) == 0 {
-			return handlerDir
-		}
 	}
+	return strings.Trim(folder, "/")
+}
 
-	folder = strings.TrimPrefix(folder, "/")
-	folder = strings.TrimSuffix(folder, "/")
-
-	return path.Join(handlerDir, folder)
+func getHandlerFolderPath(group spec.Group, route spec.Route) string {
+	return path.Join(handlerDir, routeGroup(group, route))
 }
 
 func getHandlerName(route spec.Route) string {
