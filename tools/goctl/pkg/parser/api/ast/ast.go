@@ -221,12 +221,20 @@ func (a *AST) Print() {
 
 // SyntaxError represents a syntax error.
 func SyntaxError(pos token.Position, format string, v ...interface{}) error {
-	return fmt.Errorf("syntax error: %s %s", pos.String(), fmt.Sprintf(format, v...))
+	return &token.Diagnostic{
+		Pos:     pos,
+		Code:    "syntax",
+		Message: fmt.Sprintf("syntax error: %s %s", pos.String(), fmt.Sprintf(format, v...)),
+	}
 }
 
 // DuplicateStmtError represents a duplicate statement error.
 func DuplicateStmtError(pos token.Position, msg string) error {
-	return fmt.Errorf("duplicate declaration: %s %s", pos.String(), msg)
+	return &token.Diagnostic{
+		Pos:     pos,
+		Code:    "duplicate_declaration",
+		Message: fmt.Sprintf("duplicate declaration: %s %s", pos.String(), msg),
+	}
 }
 
 func peekOne(list []string) string {

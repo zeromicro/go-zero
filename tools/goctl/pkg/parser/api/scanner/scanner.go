@@ -2,11 +2,9 @@ package scanner
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/token"
@@ -540,7 +538,11 @@ func (s *Scanner) assertExpected(actual token.Type, expected ...token.Type) erro
 		actual.String(),
 	))
 
-	return errors.New(text)
+	return &token.Diagnostic{
+		Pos:     s.positionAt(),
+		Code:    "syntax",
+		Message: text,
+	}
 }
 
 func (s *Scanner) assertExpectedString(actual string, expected ...string) error {
@@ -555,7 +557,11 @@ func (s *Scanner) assertExpectedString(actual string, expected ...string) error 
 		actual,
 	))
 
-	return errors.New(text)
+	return &token.Diagnostic{
+		Pos:     s.positionAt(),
+		Code:    "syntax",
+		Message: text,
+	}
 }
 
 func (s *Scanner) positionAt() token.Position {
@@ -628,7 +634,6 @@ func NewScanner(filename string, src interface{}) (*Scanner, error) {
 		runeList = append(runeList, r)
 	}
 
-	filename = filepath.Base(filename)
 	s := &Scanner{
 		filename:     filename,
 		size:         len(runeList),

@@ -110,6 +110,7 @@ func init() {
 	swaggerCmdFlags.BoolVar(&swagger.VarBoolNoXDate, "no-x-date")
 
 	validateCmdFlags.StringVar(&validate.VarStringAPI, "api")
+	validateCmdFlags.Bool("json", false, "")
 
 	// Add sub-commands
 	Cmd.AddCommand(dartCmd, docCmd, formatCmd, goCmd, javaCmd, ktCmd, newCmd, pluginCmd, tsCmd, validateCmd, swaggerCmd)

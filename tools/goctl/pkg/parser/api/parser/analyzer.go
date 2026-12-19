@@ -494,7 +494,11 @@ func (a *Analyzer) getType(expr *ast.BodyStmt, req bool) (spec.Type, error) {
 	} else {
 		tp, err = a.findDefinedType(body.Value.Token.Text)
 		if err != nil {
-			return nil, err
+			return nil, &token.Diagnostic{
+				Pos:     body.Value.Pos(),
+				Code:    "undefined_type",
+				Message: err.Error(),
+			}
 		}
 	}
 	if body.LBrack != nil {
