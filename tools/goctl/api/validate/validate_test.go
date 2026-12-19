@@ -195,9 +195,9 @@ service demo-api {
 }
 `
 	require.NoError(t, os.WriteFile(file, []byte(root+fmt.Sprintf(other, "v1")), 0644))
-	require.ErrorContains(t, validate(file, true), "duplicate route 'get /v1/users'")
+	require.ErrorContains(t, GoValidateApi(command(t, file, true, io.Discard), nil), "duplicate route 'get /v1/users'")
 
 	require.NoError(t, os.WriteFile(file, []byte("import \"other.api\"\n"+root), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "other.api"), []byte(fmt.Sprintf(other, `"/v1/"`)), 0644))
-	require.ErrorContains(t, validate(file, true), "duplicate route 'get /v1/users'")
+	require.ErrorContains(t, GoValidateApi(command(t, file, true, io.Discard), nil), "duplicate route 'get /v1/users'")
 }

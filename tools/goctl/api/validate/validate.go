@@ -9,9 +9,8 @@ import (
 
 	"github.com/gookit/color"
 	"github.com/spf13/cobra"
-	"github.com/zeromicro/go-zero/tools/goctl/api/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/api/internal/apifile"
 	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
-	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/token"
 )
 
@@ -40,7 +39,7 @@ func GoValidateApi(cmd *cobra.Command, _ []string) error {
 			filename = abs
 		}
 	}
-	err := validate(filename, asJSON)
+	_, err := apifile.Load(filename, asJSON)
 	if !asJSON {
 		if err == nil {
 			fmt.Fprintln(cmd.OutOrStdout(), color.Green.Render("api format ok"))
@@ -58,28 +57,6 @@ func GoValidateApi(cmd *cobra.Command, _ []string) error {
 	// The report already contains the validation errors.
 	cmd.SilenceErrors = true
 	return err
-}
-
-func validate(filename string, quiet bool) error {
-	if filename == "" {
-		return errors.New("missing -api")
-	}
-	var api *spec.ApiSpec
-	var err error
-	if quiet && !env.UseExperimental() {
-		// The legacy file parser prints debug output on syntax errors.
-		data, readErr := os.ReadFile(filename)
-		if readErr != nil {
-			return readErr
-		}
-		api, err = parser.ParseContent(string(data), filename)
-	} else {
-		api, err = parser.Parse(filename)
-	}
-	if err != nil {
-		return err
-	}
-	return api.Validate()
 }
 
 func (r *result) add(filename string, err error) {
