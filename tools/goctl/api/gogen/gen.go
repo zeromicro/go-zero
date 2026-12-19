@@ -128,6 +128,10 @@ func (out *generator) generate(apiFile, moduleName, style string, withTest bool)
 		return err
 	}
 
+	if err := checkHandlerFiles(cfg.NamingFormat, api); err != nil {
+		return err
+	}
+
 	if err := os.MkdirAll(out.dir, os.ModePerm); err != nil {
 		return err
 	}

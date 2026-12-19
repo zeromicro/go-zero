@@ -23,18 +23,54 @@ var (
 	sseHandlerTemplate string
 )
 
+// Check before creating the project. Logic and test files use the same
+// handler base name and group, so they share these collisions.
+func checkHandlerFiles(style string, api *spec.ApiSpec) error {
+	type output struct{ handler, file string }
+	seen := make(map[string]output)
+	for _, group := range api.Service.Groups {
+		for _, route := range group.Routes {
+			dir := getHandlerFolderPath(group, route)
+			_, filename, err := handlerFileName(style, dir, route)
+			if err != nil {
+				return err
+			}
+
+			file := path.Join(dir, filename+".go")
+			// Go source file names must also be unique on case-insensitive filesystems.
+			key := strings.ToLower(file)
+			if previous, ok := seen[key]; ok {
+				if previous.file == file {
+					return fmt.Errorf("handlers %q and %q both generate %s", previous.handler, route.Handler, file)
+				}
+				return fmt.Errorf("handlers %q and %q generate paths differing only by case: %s and %s",
+					previous.handler, route.Handler, previous.file, file)
+			}
+			seen[key] = output{route.Handler, file}
+		}
+	}
+	return nil
+}
+
+func handlerFileName(style, dir string, route spec.Route) (handler, filename string, err error) {
+	handler = getHandlerName(route)
+	if dir != handlerDir {
+		handler = strings.Title(handler)
+	}
+	filename, err = format.FileNamingFormat(style, handler)
+	return handler, filename, err
+}
+
 func (out *generator) genHandler(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
-	handler := getHandlerName(route)
 	handlerPath := getHandlerFolderPath(group, route)
+	handler, filename, err := handlerFileName(cfg.NamingFormat, handlerPath, route)
+	if err != nil {
+		return err
+	}
 	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
 	logicName := defaultLogicPackage
 	if handlerPath != handlerDir {
-		handler = strings.Title(handler)
 		logicName = pkgName
-	}
-	filename, err := format.FileNamingFormat(cfg.NamingFormat, handler)
-	if err != nil {
-		return err
 	}
 
 	var builtinTemplate = handlerTemplate
@@ -46,7 +82,7 @@ func (out *generator) genHandler(rootPkg, projectPkg string, cfg *config.Config,
 	}
 
 	return out.genFile(fileGenConfig{
-		subdir:          getHandlerFolderPath(group, route),
+		subdir:          handlerPath,
 		filename:        filename + ".go",
 		templateName:    "handlerTemplate",
 		category:        category,
