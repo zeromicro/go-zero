@@ -9,7 +9,6 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/config"
 	"github.com/zeromicro/go-zero/tools/goctl/internal/version"
 	"github.com/zeromicro/go-zero/tools/goctl/util"
-	"github.com/zeromicro/go-zero/tools/goctl/util/format"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
@@ -17,21 +16,19 @@ import (
 var handlerTestTemplate string
 
 func (out *generator) genHandlerTest(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
-	handler := getHandlerName(route)
 	handlerPath := getHandlerFolderPath(group, route)
-	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
-	logicName := defaultLogicPackage
-	if handlerPath != handlerDir {
-		handler = strings.Title(handler)
-		logicName = pkgName
-	}
-	filename, err := format.FileNamingFormat(cfg.NamingFormat, handler)
+	handler, filename, err := handlerFileName(cfg.NamingFormat, handlerPath, route)
 	if err != nil {
 		return err
 	}
+	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
+	logicName := defaultLogicPackage
+	if handlerPath != handlerDir {
+		logicName = pkgName
+	}
 
 	return out.genFile(fileGenConfig{
-		subdir:          getHandlerFolderPath(group, route),
+		subdir:          handlerPath,
 		filename:        filename + "_test.go",
 		templateName:    "handlerTestTemplate",
 		category:        category,
