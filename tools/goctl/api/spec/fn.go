@@ -19,14 +19,19 @@ const (
 
 var definedKeys = []string{bodyTagKey, formTagKey, pathTagKey, headerTagKey}
 
+// JoinRoutePath resolves an API route against its optional server prefix.
+func JoinRoutePath(prefix, route string) string {
+	prefix = strings.TrimSpace(strings.ReplaceAll(prefix, `"`, ""))
+	return path.Join("/", prefix, route)
+}
+
 func (s Service) JoinPrefix() Service {
 	groups := make([]Group, 0, len(s.Groups))
 	for _, g := range s.Groups {
-		prefix := strings.TrimSpace(g.GetAnnotation(RoutePrefixKey))
-		prefix = strings.ReplaceAll(prefix, `"`, "")
+		prefix := g.GetAnnotation(RoutePrefixKey)
 		routes := make([]Route, 0, len(g.Routes))
 		for _, r := range g.Routes {
-			r.Path = path.Join("/", prefix, r.Path)
+			r.Path = JoinRoutePath(prefix, r.Path)
 			routes = append(routes, r)
 		}
 		g.Routes = routes

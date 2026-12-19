@@ -30,10 +30,12 @@ An invalid specification exits with status 1 and produces a report like this:
 ```
 
 Use `code` to classify errors (`input`, `syntax`, `duplicate_declaration`,
-`undefined_type`, `missing_service`, or `validation`). The default parser
-reports the source file, including imported files, and one-based line and
-column numbers when available. Columns count Unicode code points. The legacy
-parser can return a general validation message without a location.
+`duplicate_route`, `undefined_type`, `missing_service`, or `validation`).
+A `duplicate_route` means two handlers use the same HTTP method and path after
+goctl applies server prefixes. The default parser reports the source file,
+including imported files, and one-based line and column numbers when available.
+Columns count Unicode code points. The legacy parser can return a general
+validation message without a location.
 
 ## Report generated Go files
 

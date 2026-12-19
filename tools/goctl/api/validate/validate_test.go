@@ -3,6 +3,7 @@ package validate
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -110,4 +111,93 @@ func TestValidationFailures(t *testing.T) {
 	reader, writer := io.Pipe()
 	require.NoError(t, reader.Close())
 	require.ErrorIs(t, GoValidateApi(command(t, file, true, writer), nil), io.ErrClosedPipe)
+}
+
+func TestResolvedRoutes(t *testing.T) {
+	env.Set(t, env.GoctlExperimental, env.ExperimentalOn)
+	const source = `@server (
+ prefix: /v1
+ group: accounts
+)
+service demo-api {
+ @handler ShowUser
+ get /users
+}
+service demo-api {
+ @handler ListUsers
+ %s
+}
+`
+	for _, tc := range []struct {
+		route     string
+		duplicate bool
+	}{
+		{"get /v1/users", true},
+		{"get /v1/users returns (string)", true},
+		{"post /v1/users", false},
+		{"get /v2/users", false},
+		{"get /v1/Users", false},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "demo.api")
+			require.NoError(t, os.WriteFile(file, []byte(fmt.Sprintf(source, tc.route)), 0644))
+			var buf bytes.Buffer
+			err := GoValidateApi(command(t, file, true, &buf), nil)
+			if !tc.duplicate {
+				require.NoError(t, err)
+				require.JSONEq(t, `{"valid":true,"diagnostics":[]}`, buf.String())
+				return
+			}
+			require.ErrorContains(t, err, "GET /v1/users")
+			require.ErrorContains(t, err, "ShowUser")
+			require.ErrorContains(t, err, "ListUsers")
+			var report result
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &report))
+			require.Equal(t, result{Diagnostics: []diagnostic{
+				{Code: "duplicate_route", File: file, Line: 11, Column: 2, Message: err.Error()},
+			}}, report)
+		})
+	}
+}
+
+func TestImportedDuplicateRoute(t *testing.T) {
+	env.Set(t, env.GoctlExperimental, env.ExperimentalOn)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "demo.api")
+	imported := filepath.Join(dir, "other.api")
+	require.NoError(t, os.WriteFile(file, []byte("import \"other.api\"\nservice demo-api {\n @handler Root\n get /v1\n}\n"), 0644))
+	require.NoError(t, os.WriteFile(imported, []byte("@server (\n prefix: \"/v1/\"\n)\nservice demo-api {\n @handler Other\n get /\n}\n"), 0644))
+	var buf bytes.Buffer
+	require.ErrorContains(t, GoValidateApi(command(t, file, true, &buf), nil), "GET /v1")
+	var report result
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &report))
+	require.Len(t, report.Diagnostics, 1)
+	require.Equal(t, "duplicate_route", report.Diagnostics[0].Code)
+	require.Equal(t, imported, report.Diagnostics[0].File)
+	require.Equal(t, 6, report.Diagnostics[0].Line)
+}
+
+func TestLegacyDuplicateRoute(t *testing.T) {
+	env.Set(t, env.GoctlExperimental, env.ExperimentalOff)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "demo.api")
+	const root = `service demo-api {
+ @handler Root
+ get /v1/users
+}
+`
+	const other = `@server (
+ prefix: %s
+)
+service demo-api {
+ @handler Other
+ get /users
+}
+`
+	require.NoError(t, os.WriteFile(file, []byte(root+fmt.Sprintf(other, "v1")), 0644))
+	require.ErrorContains(t, validate(file, true), "duplicate route 'get /v1/users'")
+
+	require.NoError(t, os.WriteFile(file, []byte("import \"other.api\"\n"+root), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "other.api"), []byte(fmt.Sprintf(other, `"/v1/"`)), 0644))
+	require.ErrorContains(t, validate(file, true), "duplicate route 'get /v1/users'")
 }

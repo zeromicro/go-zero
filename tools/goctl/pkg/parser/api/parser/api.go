@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/lang"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/ast"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/importstack"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/placeholder"
@@ -128,7 +130,8 @@ func (api *API) checkServiceStmt() error {
 	f := newFilter()
 	serviceNameChecker := f.addCheckItem(api.Filename, "service name expression")
 	handlerChecker := f.addCheckItem(api.Filename, "handler expression")
-	pathChecker := f.addCheckItem(api.Filename, "path expression")
+	routes := make(map[string]string)
+	var routeErrors errorManager
 	var serviceName = map[string]string{}
 	for _, v := range api.ServiceStmts {
 		name := strings.TrimSuffix(v.Name.Format(""), "-api")
@@ -145,18 +148,23 @@ func (api *API) checkServiceStmt() error {
 		)
 		for _, item := range v.Routes {
 			handlerChecker.checkNodeWithPrefix(group, item.AtHandler.Name)
-			path := fmt.Sprintf("[%s]:%s", prefix, item.Route.Format(""))
-			pathChecker.check(
-				ast.NewTokenNode(
-					token.Token{
-						Text:     path,
-						Position: item.Route.Pos(),
-					},
-				),
-			)
+
+			// The router identifies an endpoint by method and resolved path alone.
+			route := item.Route
+			key := strings.ToUpper(route.Method.Token.Text) + " " + spec.JoinRoutePath(prefix, route.Path.Format(""))
+			handler := item.AtHandler.Name.Token.Text
+			if first, ok := routes[key]; ok {
+				routeErrors.add(&token.Diagnostic{
+					Pos:     route.Pos(),
+					Code:    "duplicate_route",
+					Message: fmt.Sprintf("%s duplicate route %s registered by %s and %s", route.Pos(), key, first, handler),
+				})
+				continue
+			}
+			routes[key] = handler
 		}
 	}
-	return f.error()
+	return errors.Join(f.error(), routeErrors.error())
 }
 
 func (api *API) checkTypeStmt() error {
