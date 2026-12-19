@@ -1,0 +1,56 @@
+package cmd
+
+import (
+	"encoding/json"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
+)
+
+func TestAPIGoOutput(t *testing.T) {
+	// Execute exits on failure. Check stdout and exit status in a child process.
+	if os.Getenv("GOCTL_TEST_GENERATE") == "1" {
+		env.Set(t, env.GoctlExperimental, env.ExperimentalOn)
+		os.Args = append([]string{"goctl"}, flag.Args()...)
+		Execute()
+		os.Exit(0)
+	}
+	root := t.TempDir()
+	// A backup warning must not contaminate JSON on stdout.
+	backup := filepath.Join(root, "goctl")
+	require.NoError(t, os.MkdirAll(backup, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(backup, "demo-invalid"), nil, 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(backup, "demo-1"), nil, 0644))
+	file := filepath.Join(root, "demo.api")
+	require.NoError(t, os.WriteFile(file, []byte("service demo-api {\n @handler Ping\n get /ping\n}\n"), 0644))
+	run := func(flags ...string) ([]byte, error) {
+		args := []string{"-test.run=^TestAPIGoOutput$", "--", "api", "go", "--dir", filepath.Join(root, "service"), "--home", root}
+		cmd := exec.Command(os.Args[0], append(args, flags...)...)
+		cmd.Env = append(os.Environ(), "GOCTL_TEST_GENERATE=1", "TMPDIR="+root, "TMP="+root, "TEMP="+root)
+		return cmd.Output()
+	}
+	stdout, err := run("--api", file)
+	require.NoError(t, err)
+	require.Contains(t, string(stdout), "Done.")
+	stdout, err = run("--api", file, "--json")
+	require.NoError(t, err)
+	var result struct {
+		Success                bool
+		Regenerated, Preserved []string
+	}
+	require.NoError(t, json.Unmarshal(stdout, &result))
+	require.True(t, result.Success)
+	require.Contains(t, result.Regenerated, "internal/handler/routes.go")
+	require.Contains(t, result.Preserved, "internal/logic/pinglogic.go")
+	stdout, err = run("--json")
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit)
+	require.Equal(t, 1, exit.ExitCode())
+	require.Empty(t, exit.Stderr)
+	require.JSONEq(t, `{"success":false,"created":[],"regenerated":[],"preserved":[],"error":"missing -api"}`, string(stdout))
+}

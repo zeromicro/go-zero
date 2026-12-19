@@ -23,7 +23,7 @@ var (
 	sseHandlerTemplate string
 )
 
-func genHandler(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
+func (out *generator) genHandler(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
 	handler := getHandlerName(route)
 	handlerPath := getHandlerFolderPath(group, route)
 	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
@@ -45,8 +45,7 @@ func genHandler(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.
 		templateFile = sseHandlerTemplateFile
 	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          getHandlerFolderPath(group, route),
 		filename:        filename + ".go",
 		templateName:    "handlerTemplate",
@@ -72,10 +71,10 @@ func genHandler(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.
 	})
 }
 
-func genHandlers(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genHandlers(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	for _, group := range api.Service.Groups {
 		for _, route := range group.Routes {
-			if err := genHandler(dir, rootPkg, projectPkg, cfg, group, route); err != nil {
+			if err := out.genHandler(rootPkg, projectPkg, cfg, group, route); err != nil {
 				return err
 			}
 		}

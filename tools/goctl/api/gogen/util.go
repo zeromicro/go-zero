@@ -2,8 +2,11 @@ package gogen
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path"
 	"strings"
 	"text/template"
 
@@ -15,7 +18,7 @@ import (
 )
 
 type fileGenConfig struct {
-	dir             string
+	overwrite       bool
 	subdir          string
 	filename        string
 	templateName    string
@@ -25,36 +28,79 @@ type fileGenConfig struct {
 	data            any
 }
 
-func genFile(c fileGenConfig) error {
-	fp, created, err := util.MaybeCreateFile(c.dir, c.subdir, c.filename)
+type generator struct {
+	dir    string
+	report *generationReport
+}
+
+func (out *generator) genFile(c fileGenConfig) error {
+	name := path.Join(c.subdir, c.filename)
+	filename := path.Join(out.dir, name)
+	info, err := os.Lstat(filename)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	exists := err == nil
+	if exists && info.IsDir() {
+		return fmt.Errorf("%s is a directory", filename)
+	}
+	if exists && !c.overwrite {
+		if out.report != nil {
+			out.report.Preserved = append(out.report.Preserved, name)
+		} else {
+			fmt.Printf("%s exists, ignored generation\n", filename)
+		}
+		return nil
+	}
+
+	code, err := renderFile(c)
 	if err != nil {
 		return err
 	}
-	if !created {
-		return nil
+	if err := os.MkdirAll(path.Dir(filename), os.ModePerm); err != nil {
+		return err
 	}
-	defer fp.Close()
-
-	var text string
-	if len(c.category) == 0 || len(c.templateFile) == 0 {
-		text = c.builtinTemplate
-	} else {
-		text, err = pathx.LoadTemplate(c.category, c.templateFile, c.builtinTemplate)
-		if err != nil {
+	if exists {
+		if err := os.Remove(filename); err != nil {
 			return err
 		}
 	}
-
-	t := template.Must(template.New(c.templateName).Parse(text))
-	buffer := new(bytes.Buffer)
-	err = t.Execute(buffer, c.data)
+	fp, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
 		return err
 	}
-
-	code := golang.FormatCode(buffer.String())
 	_, err = fp.WriteString(code)
-	return err
+	if err := errors.Join(err, fp.Close()); err != nil {
+		return err
+	}
+	if out.report != nil {
+		if exists {
+			out.report.Regenerated = append(out.report.Regenerated, name)
+		} else {
+			out.report.Created = append(out.report.Created, name)
+		}
+	}
+	return nil
+}
+
+func renderFile(c fileGenConfig) (string, error) {
+	text := c.builtinTemplate
+	if c.category != "" && c.templateFile != "" {
+		var err error
+		text, err = pathx.LoadTemplate(c.category, c.templateFile, text)
+		if err != nil {
+			return "", err
+		}
+	}
+	t, err := template.New(c.templateName).Parse(text)
+	if err != nil {
+		return "", err
+	}
+	var buffer bytes.Buffer
+	if err := t.Execute(&buffer, c.data); err != nil {
+		return "", err
+	}
+	return golang.FormatCode(buffer.String()), nil
 }
 
 func writeProperty(writer io.Writer, name, tag, comment string, tp spec.Type, indent int) error {

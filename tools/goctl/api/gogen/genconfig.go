@@ -30,7 +30,7 @@ const (
 //go:embed config.tpl
 var configTemplate string
 
-func genConfig(dir, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genConfig(projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	filename, err := format.FileNamingFormat(cfg.NamingFormat, configFile)
 	if err != nil {
 		return err
@@ -49,8 +49,7 @@ func genConfig(dir, projectPkg string, cfg *config.Config, api *spec.ApiSpec) er
 	}
 	authImportStr := fmt.Sprintf("\"%s/rest\"", vars.ProjectOpenSourceURL)
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          configDir,
 		filename:        filename + ".go",
 		templateName:    "configTemplate",

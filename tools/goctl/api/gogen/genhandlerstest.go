@@ -16,7 +16,7 @@ import (
 //go:embed handler_test.tpl
 var handlerTestTemplate string
 
-func genHandlerTest(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
+func (out *generator) genHandlerTest(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
 	handler := getHandlerName(route)
 	handlerPath := getHandlerFolderPath(group, route)
 	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
@@ -30,8 +30,7 @@ func genHandlerTest(dir, rootPkg, projectPkg string, cfg *config.Config, group s
 		return err
 	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          getHandlerFolderPath(group, route),
 		filename:        filename + "_test.go",
 		templateName:    "handlerTestTemplate",
@@ -57,10 +56,10 @@ func genHandlerTest(dir, rootPkg, projectPkg string, cfg *config.Config, group s
 	})
 }
 
-func genHandlersTest(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genHandlersTest(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	for _, group := range api.Service.Groups {
 		for _, route := range group.Routes {
-			if err := genHandlerTest(dir, rootPkg, projectPkg, cfg, group, route); err != nil {
+			if err := out.genHandlerTest(rootPkg, projectPkg, cfg, group, route); err != nil {
 				return err
 			}
 		}

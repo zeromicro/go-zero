@@ -12,7 +12,7 @@ import (
 //go:embed integration_test.tpl
 var integrationTestTemplate string
 
-func genIntegrationTest(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genIntegrationTest(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	serviceName := api.Service.Name
 	if len(serviceName) == 0 {
 		serviceName = "server"
@@ -23,8 +23,7 @@ func genIntegrationTest(dir, rootPkg, projectPkg string, cfg *config.Config, api
 		return err
 	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          "",
 		filename:        filename + "_test.go",
 		templateName:    "integrationTestTemplate",

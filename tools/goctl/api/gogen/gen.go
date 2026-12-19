@@ -13,11 +13,12 @@ import (
 
 	"github.com/gookit/color"
 	"github.com/spf13/cobra"
-	"github.com/zeromicro/go-zero/core/logx"
 	apiformat "github.com/zeromicro/go-zero/tools/goctl/api/format"
 	"github.com/zeromicro/go-zero/tools/goctl/api/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/golang"
 	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
@@ -44,33 +45,50 @@ var (
 	VarBoolTypeGroup bool
 )
 
-// GoCommand gen go project files from command line
-func GoCommand(_ *cobra.Command, _ []string) error {
-	apiFile := VarStringAPI
-	dir := VarStringDir
-	namingStyle := VarStringStyle
+// GoCommand generates Go project files and optionally reports the results as JSON.
+func GoCommand(cmd *cobra.Command, _ []string) error {
+	out := generator{dir: VarStringDir}
+	asJSON, _ := cmd.Flags().GetBool("json")
+	if asJSON {
+		out.report = &generationReport{
+			Created:     []string{},
+			Regenerated: []string{},
+			Preserved:   []string{},
+		}
+	}
+	err := out.run()
+	if !asJSON {
+		return err
+	}
+	cmd.SilenceUsage = true
+	if writeErr := out.report.write(cmd.OutOrStdout(), err); writeErr != nil {
+		return writeErr
+	}
+	cmd.SilenceErrors = true
+	return err
+}
+
+func (out *generator) run() error {
+	if VarStringAPI == "" {
+		return errors.New("missing -api")
+	}
+	if out.dir == "" {
+		return errors.New("missing -dir")
+	}
 	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	withTest := VarBoolWithTest
-	if len(remote) > 0 {
-		repo, _ := util.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
+	if VarStringRemote != "" {
+		repo, err := util.CloneIntoGitHome(VarStringRemote, VarStringBranch)
+		if err != nil && out.report != nil {
+			return err
+		}
+		if repo != "" {
 			home = repo
 		}
 	}
-
-	if len(home) > 0 {
+	if home != "" {
 		pathx.RegisterGoctlHome(home)
 	}
-	if len(apiFile) == 0 {
-		return errors.New("missing -api")
-	}
-	if len(dir) == 0 {
-		return errors.New("missing -dir")
-	}
-
-	return DoGenProject(apiFile, dir, namingStyle, withTest)
+	return out.generate(VarStringAPI, "", VarStringStyle, VarBoolWithTest)
 }
 
 // DoGenProject gen go project files with api file
@@ -80,7 +98,23 @@ func DoGenProject(apiFile, dir, style string, withTest bool) error {
 
 // DoGenProjectWithModule gen go project files with api file using custom module name
 func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest bool) error {
-	api, err := parser.Parse(apiFile)
+	out := generator{dir: dir}
+	return out.generate(apiFile, moduleName, style, withTest)
+}
+
+func (out *generator) generate(apiFile, moduleName, style string, withTest bool) error {
+	var api *spec.ApiSpec
+	var err error
+	if out.report != nil && !env.UseExperimental() {
+		// Avoid the legacy file parser's debug output on stdout.
+		data, readErr := os.ReadFile(apiFile)
+		if readErr != nil {
+			return readErr
+		}
+		api, err = parser.ParseContent(string(data), apiFile)
+	} else {
+		api, err = parser.Parse(apiFile)
+	}
 	if err != nil {
 		return err
 	}
@@ -94,32 +128,54 @@ func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest boo
 		return err
 	}
 
-	logx.Must(pathx.MkdirIfNotExist(dir))
-
-	var rootPkg, projectPkg string
-	if len(moduleName) > 0 {
-		rootPkg, projectPkg, err = golang.GetParentPackageWithModule(dir, moduleName)
-	} else {
-		rootPkg, projectPkg, err = golang.GetParentPackage(dir)
+	if err := os.MkdirAll(out.dir, os.ModePerm); err != nil {
+		return err
 	}
+	rootPkg, projectPkg, err := golang.GetParentPackageWithModule(out.dir, moduleName)
 	if err != nil {
 		return err
 	}
 
-	logx.Must(genEtc(dir, cfg, api))
-	logx.Must(genConfig(dir, projectPkg, cfg, api))
-	logx.Must(genMain(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genServiceContext(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genTypes(dir, cfg, api))
-	logx.Must(genRoutes(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genHandlers(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genLogic(dir, rootPkg, projectPkg, cfg, api))
-	logx.Must(genMiddleware(dir, cfg, api))
+	if err := out.genEtc(cfg, api); err != nil {
+		return err
+	}
+	if err := out.genConfig(projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genMain(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genServiceContext(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genTypes(cfg, api); err != nil {
+		return err
+	}
+	if err := out.genRoutes(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genHandlers(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genLogic(rootPkg, projectPkg, cfg, api); err != nil {
+		return err
+	}
+	if err := out.genMiddleware(cfg, api); err != nil {
+		return err
+	}
 	if withTest {
-		logx.Must(genHandlersTest(dir, rootPkg, projectPkg, cfg, api))
-		logx.Must(genLogicTest(dir, rootPkg, projectPkg, cfg, api))
-		logx.Must(genServiceContextTest(dir, rootPkg, projectPkg, cfg, api))
-		logx.Must(genIntegrationTest(dir, rootPkg, projectPkg, cfg, api))
+		if err := out.genHandlersTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+		if err := out.genLogicTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+		if err := out.genServiceContextTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
+		if err := out.genIntegrationTest(rootPkg, projectPkg, cfg, api); err != nil {
+			return err
+		}
 	}
 
 	if err := backupAndSweep(apiFile); err != nil {
@@ -130,39 +186,31 @@ func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest boo
 		return err
 	}
 
-	fmt.Println(color.Green.Render("Done."))
+	if out.report == nil {
+		fmt.Println(color.Green.Render("Done."))
+	}
 	return nil
 }
 
 func backupAndSweep(apiFile string) error {
-	var err error
+	if err := os.MkdirAll(tmpDir, os.ModePerm); err != nil {
+		return err
+	}
 	var wg sync.WaitGroup
-
-	wg.Add(2)
-	_ = os.MkdirAll(tmpDir, os.ModePerm)
-
-	go func() {
-		_, fileName := filepath.Split(apiFile)
-		_, e := apiutil.Copy(apiFile, fmt.Sprintf(path.Join(tmpDir, tmpFile), fileName, time.Now().Unix()))
-		if e != nil {
-			err = e
-		}
-		wg.Done()
-	}()
-	go func() {
-		if e := sweep(); e != nil {
-			err = e
-		}
-		wg.Done()
-	}()
+	var sweepErr error
+	wg.Go(func() { sweepErr = sweep() })
+	name := fmt.Sprintf(tmpFile, filepath.Base(apiFile), time.Now().Unix())
+	_, copyErr := apiutil.Copy(apiFile, path.Join(tmpDir, name))
 	wg.Wait()
-
-	return err
+	return errors.Join(copyErr, sweepErr)
 }
 
 func sweep() error {
 	keepTime := time.Now().AddDate(0, 0, -7)
 	return filepath.Walk(tmpDir, func(fpath string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
 		if info.IsDir() {
 			return nil
 		}
@@ -173,14 +221,14 @@ func sweep() error {
 			seconds, err := strconv.ParseInt(timestamp, 10, 64)
 			if err != nil {
 				// print error and ignore
-				fmt.Println(color.Red.Sprintf("sweep ignored file: %s", fpath))
+				fmt.Fprintln(os.Stderr, color.Red.Sprintf("sweep ignored file: %s", fpath))
 				return nil
 			}
 
 			tm := time.Unix(seconds, 0)
 			if tm.Before(keepTime) {
 				if err := os.RemoveAll(fpath); err != nil {
-					fmt.Println(color.Red.Sprintf("failed to remove file: %s", fpath))
+					fmt.Fprintln(os.Stderr, color.Red.Sprintf("failed to remove file: %s", fpath))
 					return err
 				}
 			}
