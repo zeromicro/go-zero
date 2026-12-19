@@ -68,8 +68,15 @@ type (
 		IsInline bool
 	}
 
+	// RouteSource identifies the HTTP method token in the declaring API file.
+	RouteSource struct {
+		File string `json:"file"`
+		Line int    `json:"line"`
+	}
+
 	// Route describes api route
 	Route struct {
+		Source RouteSource `json:"-"`
 		// Deprecated: Use Service AtServer instead.
 		AtServerAnnotation Annotation
 		Method             string

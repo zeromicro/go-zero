@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 )
 
@@ -75,6 +76,7 @@ service demo-api {
 	require.Equal(t, "/ping", got.Routes[2].Path)
 	require.Equal(t, []string{}, got.Routes[1].Middleware)
 	require.Equal(t, routeInfo{
+		Source: spec.RouteSource{File: VarStringAPI, Line: 15},
 		Method: "GET", Path: "/v1/users/:id", Group: "accounts", Handler: "GetUserHandler",
 		Request: "Request", Response: "Reply", Middleware: []string{"Trace", "Audit"},
 		HandlerFile: "internal/handler/accounts/get_user_handler.go",
@@ -136,4 +138,30 @@ func TestInspectLegacy(t *testing.T) {
 	require.Len(t, report.Routes, 1)
 	require.Equal(t, "internal/handler/greetHandler.go", report.Routes[0].HandlerFile)
 	require.Equal(t, "internal/logic/greetLogic.go", report.Routes[0].LogicFile)
+}
+
+func TestInspectRouteSource(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	root, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll("api/nested", 0755))
+	for file, content := range map[string]string{
+		"api/demo.api":         "import \"nested/demo.api\"\nservice demo-api {\n @handler Root\n get /root\n}\n",
+		"api/nested/demo.api":  "import \"other.api\"\n\nservice demo-api {\n @handler Nested\n get /nested\n}\n",
+		"api/nested/other.api": "service demo-api {\n @handler Other\n get /other\n}\n",
+	} {
+		require.NoError(t, os.WriteFile(file, []byte(content), 0644))
+	}
+	for _, mode := range []string{env.ExperimentalOn, env.ExperimentalOff} {
+		t.Run(mode, func(t *testing.T) {
+			env.Set(t, env.GoctlExperimental, mode)
+			got, err := inspectAPI("api/demo.api", "gozero")
+			require.NoError(t, err)
+			require.Len(t, got.Routes, 3)
+			require.Equal(t, spec.RouteSource{File: filepath.Join(root, "api/nested/demo.api"), Line: 5}, got.Routes[0].Source)
+			require.Equal(t, spec.RouteSource{File: filepath.Join(root, "api/nested/other.api"), Line: 3}, got.Routes[1].Source)
+			require.Equal(t, spec.RouteSource{File: filepath.Join(root, "api/demo.api"), Line: 4}, got.Routes[2].Source)
+		})
+	}
 }

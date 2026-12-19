@@ -254,7 +254,9 @@ func (a *Analyzer) fillService() error {
 		sse := group.GetAnnotation("sse") == "true"
 		for _, astRoute := range item.Routes {
 			head, leading := astRoute.CommentGroup()
+			pos := astRoute.Route.Method.Token.Position
 			route := spec.Route{
+				Source:  spec.RouteSource{File: pos.Filename, Line: pos.Line},
 				Method:  astRoute.Route.Method.Token.Text,
 				Path:    astRoute.Route.Path.Format(""),
 				Doc:     head.List(),

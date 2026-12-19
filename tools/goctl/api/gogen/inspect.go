@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -20,15 +21,16 @@ type inspection struct {
 }
 
 type routeInfo struct {
-	Method      string   `json:"method"`
-	Path        string   `json:"path"`
-	Group       string   `json:"group"`
-	Handler     string   `json:"handler"`
-	Request     string   `json:"request"`
-	Response    string   `json:"response"`
-	Middleware  []string `json:"middleware"`
-	HandlerFile string   `json:"handlerFile"`
-	LogicFile   string   `json:"logicFile"`
+	Source      spec.RouteSource `json:"source"`
+	Method      string           `json:"method"`
+	Path        string           `json:"path"`
+	Group       string           `json:"group"`
+	Handler     string           `json:"handler"`
+	Request     string           `json:"request"`
+	Response    string           `json:"response"`
+	Middleware  []string         `json:"middleware"`
+	HandlerFile string           `json:"handlerFile"`
+	LogicFile   string           `json:"logicFile"`
 }
 
 // InspectCommand lists routes and the Go files that api go would generate.
@@ -62,6 +64,14 @@ func InspectCommand(cmd *cobra.Command, _ []string) error {
 }
 
 func inspectAPI(filename, style string) (*inspection, error) {
+	// Give both parsers the same absolute base for resolving imports.
+	if filename != "" {
+		abs, err := filepath.Abs(filename)
+		if err != nil {
+			return nil, err
+		}
+		filename = abs
+	}
 	api, cfg, err := loadAPI(filename, style, true)
 	if err != nil {
 		return nil, err
@@ -85,6 +95,7 @@ func inspectAPI(filename, style string) (*inspection, error) {
 				return nil, err
 			}
 			result.Routes = append(result.Routes, routeInfo{
+				Source:      r.Source,
 				Method:      strings.ToUpper(r.Method),
 				Path:        spec.JoinRoutePath(g.GetAnnotation(spec.RoutePrefixKey), r.Path),
 				Group:       routeGroup(g, r),
