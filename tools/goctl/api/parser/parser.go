@@ -325,6 +325,7 @@ func (p parser) fillService() error {
 
 		for _, astRoute := range item.ServiceApi.ServiceRoute {
 			route := spec.Route{
+				Source:             spec.RouteSource{File: astRoute.Route.Method.Prefix(), Line: astRoute.Route.Method.Line()},
 				AtServerAnnotation: spec.Annotation{},
 				Method:             astRoute.Route.Method.Text(),
 				Path:               astRoute.Route.Path.Text(),

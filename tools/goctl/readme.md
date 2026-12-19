@@ -17,7 +17,10 @@ applied, and expected Go handler and logic files. Use the same `--style` as
 `goctl api go` (default `gozero`). Paths are relative to the generation
 directory. Inspection does not check whether the files exist.
 
-The JSON report sorts routes by path and then method. For example, a route
+The JSON report sorts routes by path and then method. Each route includes
+the absolute path of its declaring API file in `source.file` and the one-based
+line of the HTTP method in `source.line`, including routes from imported files.
+For example, a route
 in the `accounts` group with prefix `/v1` can produce this result.
 
 ```json
@@ -25,6 +28,7 @@ in the `accounts` group with prefix `/v1` can produce this result.
   "service": "demo-api",
   "routes": [
     {
+      "source": {"file": "/project/demo.api", "line": 15},
       "method": "GET",
       "path": "/v1/users/:id",
       "group": "accounts",

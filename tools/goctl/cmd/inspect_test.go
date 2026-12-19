@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,15 +36,16 @@ func TestAPIInspectJSON(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("service demo-api {\n @handler Ping\n get /ping\n}\n"), 0644))
 	stdout, err = run()
 	require.NoError(t, err)
-	require.JSONEq(t, `{
+	require.JSONEq(t, fmt.Sprintf(`{
  "service":"demo-api",
  "routes":[{
+ "source":{"file":%q,"line":3},
  "method":"GET","path":"/ping","group":"","handler":"Ping",
  "request":"","response":"","middleware":[],
  "handlerFile":"internal/handler/pinghandler.go",
  "logicFile":"internal/logic/pinglogic.go"
  }]
- }`, string(stdout))
+ }`, file), string(stdout))
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
