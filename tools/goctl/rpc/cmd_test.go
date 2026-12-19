@@ -54,6 +54,25 @@ func TestProtocRejectsConflictingClientFlags(t *testing.T) {
 	require.Empty(t, entries)
 }
 
+func TestProtocParseErrorPreservesExistingProject(t *testing.T) {
+	root := t.TempDir()
+	home := t.TempDir()
+	cache := filepath.Join(home, ".goctl", ".git", "templates")
+	require.NoError(t, os.MkdirAll(cache, 0755))
+	marker := filepath.Join(cache, "cached.tpl")
+	require.NoError(t, os.WriteFile(marker, []byte("cached"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "bad.proto"), []byte("package demo;"), 0644))
+
+	cmd := rpcCommand(t, root, "protoc", "bad.proto", "--go_out=.", "--go-grpc_out=.", "--zrpc_out=.",
+		"--remote="+filepath.Join(root, "templates.git"))
+	cmd.Env = append(cmd.Env, "HOME="+home, "USERPROFILE="+home)
+	output, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	require.Contains(t, string(output), "rpc service not found")
+	require.NoFileExists(t, filepath.Join(root, "go.mod"))
+	require.FileExists(t, marker)
+}
+
 func TestProtocClientOnlyCompiles(t *testing.T) {
 	for _, name := range []string{"protoc", "protoc-gen-go", "protoc-gen-go-grpc"} {
 		if _, err := exec.LookPath(name); err != nil {

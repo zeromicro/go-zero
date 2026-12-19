@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/zeromicro/go-zero/tools/goctl/rpc/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/console"
 	"github.com/zeromicro/go-zero/tools/goctl/util/ctx"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
@@ -42,6 +43,10 @@ type ZRpcContext struct {
 	// ProtoPaths are the directories to search for imported proto files,
 	// equivalent to protoc -I flags. When empty the directory of Src is used.
 	ProtoPaths []string
+	// Template settings are applied only after parsing the source and its imports.
+	TemplateHome   string
+	TemplateRemote string
+	TemplateBranch string
 }
 
 // Generate generates a rpc service, through the proto file,
@@ -57,9 +62,33 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		return err
 	}
 
-	err = pathx.MkdirIfNotExist(abs)
+	p := parser.NewDefaultProtoParser()
+	proto, err := p.Parse(zctx.Src, zctx.Multiple)
 	if err != nil {
 		return err
+	}
+
+	// Populate ImportedProtos so that generators can resolve dotted type references.
+	proto.ImportedProtos, err = resolveImportedProtos(zctx)
+	if err != nil {
+		return err
+	}
+
+	for _, dir := range []string{zctx.GoOutput, zctx.GrpcOutput, abs} {
+		if err := pathx.MkdirIfNotExist(dir); err != nil {
+			return err
+		}
+	}
+
+	home := zctx.TemplateHome
+	if zctx.TemplateRemote != "" {
+		repo, _ := util.CloneIntoGitHome(zctx.TemplateRemote, zctx.TemplateBranch)
+		if repo != "" {
+			home = repo
+		}
+	}
+	if home != "" {
+		pathx.RegisterGoctlHome(home)
 	}
 
 	err = g.Prepare()
@@ -73,18 +102,6 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 	} else {
 		projectCtx, err = ctx.Prepare(abs)
 	}
-	if err != nil {
-		return err
-	}
-
-	p := parser.NewDefaultProtoParser()
-	proto, err := p.Parse(zctx.Src, zctx.Multiple)
-	if err != nil {
-		return err
-	}
-
-	// Populate ImportedProtos so that generators can resolve dotted type references.
-	proto.ImportedProtos, err = resolveImportedProtos(zctx)
 	if err != nil {
 		return err
 	}
