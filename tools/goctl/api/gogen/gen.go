@@ -14,11 +14,10 @@ import (
 	"github.com/gookit/color"
 	"github.com/spf13/cobra"
 	apiformat "github.com/zeromicro/go-zero/tools/goctl/api/format"
-	"github.com/zeromicro/go-zero/tools/goctl/api/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/api/internal/apifile"
 	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
-	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/golang"
 	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
@@ -106,26 +105,8 @@ func DoGenProjectWithModule(apiFile, dir, moduleName, style string, withTest boo
 }
 
 func loadAPI(apiFile, style string, quiet bool) (*spec.ApiSpec, *config.Config, error) {
-	if apiFile == "" {
-		return nil, nil, errors.New("missing -api")
-	}
-	var api *spec.ApiSpec
-	var err error
-	if quiet && !env.UseExperimental() {
-		// Avoid the legacy file parser's debug output on stdout.
-		data, readErr := os.ReadFile(apiFile)
-		if readErr != nil {
-			return nil, nil, readErr
-		}
-		api, err = parser.ParseContent(string(data), apiFile)
-	} else {
-		api, err = parser.Parse(apiFile)
-	}
+	api, err := apifile.Load(apiFile, quiet)
 	if err != nil {
-		return nil, nil, err
-	}
-
-	if err := api.Validate(); err != nil {
 		return nil, nil, err
 	}
 
