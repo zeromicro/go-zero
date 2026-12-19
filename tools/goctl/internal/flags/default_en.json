@@ -26,6 +26,7 @@
       "format": {
         "short": "Format api files",
         "dir": "{{.goctl.api.dir}}",
+        "check": "List files that need formatting and exit 1 without writing changes",
         "iu": "Ignore update",
         "stdin": "Use stdin to input api doc content, press \"ctrl + d\" to send EOF",
         "declare": "Use to skip check api types already declare, deprecated if goctl version >= 1.8.3"

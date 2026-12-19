@@ -69,6 +69,7 @@ func init() {
 	docCmdFlags.StringVar(&docgen.VarStringOutput, "o")
 
 	formatCmdFlags.StringVar(&format.VarStringDir, "dir")
+	formatCmdFlags.Bool("check", false, "")
 	formatCmdFlags.BoolVar(&format.VarBoolIgnore, "iu")
 	formatCmdFlags.BoolVar(&format.VarBoolUseStdin, "stdin")
 	formatCmdFlags.BoolVar(&format.VarBoolSkipCheckDeclare, "declare")

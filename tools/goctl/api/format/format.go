@@ -2,6 +2,7 @@ package format
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"go/format"
@@ -38,51 +39,66 @@ var (
 	VarBoolIgnore bool
 )
 
-// GoFormatApi format api file
-func GoFormatApi(_ *cobra.Command, _ []string) error {
-	var be errorx.BatchError
-	if VarBoolUseStdin {
-		if env.UseExperimental() {
-			data, err := io.ReadAll(os.Stdin)
-			if err != nil {
-				be.Add(err)
-			} else {
-				if err := apiF.Source(data, os.Stdout); err != nil {
-					be.Add(err)
-				}
-			}
-		} else {
-			if err := apiFormatReader(os.Stdin, VarStringDir, VarBoolSkipCheckDeclare); err != nil {
-				be.Add(err)
-			}
+// GoFormatApi formats API files or reports which ones need formatting.
+func GoFormatApi(cmd *cobra.Command, _ []string) error {
+	check, _ := cmd.Flags().GetBool("check")
+	var changed bool
+	var err error
+	switch {
+	case check && VarBoolUseStdin:
+		err = errors.New("--check cannot be used with --stdin")
+	case VarBoolUseStdin && env.UseExperimental():
+		var data []byte
+		data, err = io.ReadAll(os.Stdin)
+		if err == nil {
+			err = apiF.Source(data, os.Stdout)
 		}
-	} else {
-		if len(VarStringDir) == 0 {
-			return errors.New("missing -dir")
-		}
-
-		_, err := os.Lstat(VarStringDir)
-		if err != nil {
-			return fmt.Errorf("%s: No such file or directory", VarStringDir)
-		}
-
-		err = filepath.Walk(VarStringDir, func(path string, fi os.FileInfo, errBack error) (err error) {
-			if strings.HasSuffix(path, ".api") {
-				if err := ApiFormatByPath(path, VarBoolSkipCheckDeclare); err != nil {
-					be.Add(util.WrapErr(err, fi.Name()))
-				}
-			}
-			return nil
-		})
-		be.Add(err)
+	case VarBoolUseStdin:
+		err = apiFormatReader(os.Stdin, VarStringDir, VarBoolSkipCheckDeclare)
+	default:
+		changed, err = formatFiles(VarStringDir, VarBoolSkipCheckDeclare, check, cmd.OutOrStdout())
 	}
 
-	if be.NotNil() {
-		scanner.PrintError(os.Stderr, be.Err())
+	if err != nil {
+		scanner.PrintError(cmd.ErrOrStderr(), err)
+	}
+	if changed || err != nil {
 		os.Exit(1)
 	}
+	return nil
+}
 
-	return be.Err()
+func formatFiles(dir string, skipCheckDeclare, check bool, out io.Writer) (bool, error) {
+	if dir == "" {
+		return false, errors.New("missing -dir")
+	}
+	var be errorx.BatchError
+	var changed bool
+	err := filepath.Walk(dir, func(path string, fi os.FileInfo, err error) error {
+		if err != nil {
+			be.Add(err)
+			return nil
+		}
+		if fi.IsDir() || !strings.HasSuffix(path, ".api") {
+			return nil
+		}
+		if check {
+			var differs bool
+			differs, err = needsFormat(path, skipCheckDeclare)
+			if differs {
+				changed = true
+				_, err = fmt.Fprintln(out, path)
+			}
+		} else {
+			err = ApiFormatByPath(path, skipCheckDeclare)
+		}
+		if err != nil {
+			be.Add(util.WrapErr(err, path))
+		}
+		return nil
+	})
+	be.Add(err)
+	return changed, be.Err()
 }
 
 // apiFormatReader
@@ -112,22 +128,40 @@ func ApiFormatByPath(apiFilePath string, skipCheckDeclare bool) error {
 		return err
 	}
 
+	result, err := formatLegacy(apiFilePath, data, skipCheckDeclare)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(apiFilePath, result, os.ModePerm)
+}
+
+func needsFormat(path string, skipCheckDeclare bool) (bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	if env.UseExperimental() {
+		var buf bytes.Buffer
+		if err := apiF.Source(data, &buf); err != nil {
+			return false, err
+		}
+		return !bytes.Equal(data, buf.Bytes()), nil
+	}
+	result, err := formatLegacy(path, data, skipCheckDeclare)
+	return err == nil && !bytes.Equal(data, result), err
+}
+
+func formatLegacy(apiFilePath string, data []byte, skipCheckDeclare bool) ([]byte, error) {
 	abs, err := filepath.Abs(apiFilePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
 	result, err := apiFormat(string(data), skipCheckDeclare, abs)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
 	_, err = parser.ParseContentWithParserSkipCheckTypeDeclaration(result, abs)
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(apiFilePath, []byte(result), os.ModePerm)
+	return []byte(result), err
 }
 
 func apiFormat(data string, skipCheckDeclare bool, filename ...string) (string, error) {

@@ -4,6 +4,18 @@ English | [简体中文](readme-cn.md) | [한국어](readme-ko.md)
 
 Read document at https://go-zero.dev/docs/tutorials/cli/overview
 
+## Check API formatting
+
+```sh
+goctl api format --dir ./api --check
+```
+
+The check recursively lists each `.api` file that formatting would change,
+one path per line on stdout. It leaves files untouched and reports errors on
+stderr. Exit status is 0 when all files are formatted and 1 when any file
+needs formatting or an error occurs. Use `--check` with `--dir` only.
+Omit `--check` to apply the changes.
+
 ## Find the Go files for a route
 
 ```sh
