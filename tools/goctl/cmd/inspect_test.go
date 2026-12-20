@@ -21,8 +21,9 @@ func TestAPIInspectJSON(t *testing.T) {
 	}
 	dir := t.TempDir()
 	file := filepath.Join(dir, "demo.api")
-	run := func() ([]byte, error) {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestAPIInspectJSON$", "--", "api", "inspect", "--api", file, "--json")
+	run := func(flags ...string) ([]byte, error) {
+		args := []string{"-test.run=^TestAPIInspectJSON$", "--", "api", "inspect", "--api", file, "--json"}
+		cmd := exec.Command(os.Args[0], append(args, flags...)...)
 		cmd.Env = append(os.Environ(), "GOCTL_TEST_INSPECT=1")
 		cmd.Dir = dir
 		return cmd.Output()
@@ -46,6 +47,10 @@ func TestAPIInspectJSON(t *testing.T) {
  "logicFile":"internal/logic/pinglogic.go"
  }]
  }`, file), string(stdout))
+	stdout, err = run("--types")
+	require.NoError(t, err)
+	require.Contains(t, string(stdout), `"types":{}`)
+
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
