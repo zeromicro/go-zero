@@ -48,12 +48,20 @@ in the `accounts` group with prefix `/v1` can produce this result.
       "request": "Request",
       "response": "Reply",
       "middleware": ["Trace"],
+      "jwt": "Auth",
       "handlerFile": "internal/handler/accounts/get_user_handler.go",
       "logicFile": "internal/logic/accounts/get_user_logic.go"
     }
   ]
 }
 ```
+
+When comparing two versions, match routes by method and path. An unchanged
+route can still lose a JWT requirement. For example, removing `jwt: Auth`
+from its `@server` block removes `"jwt": "Auth"` from the route's JSON.
+`jwt` and `jwtTransition` name configuration sections. The report includes
+`"signature": true` when request signing is enabled. These fields are omitted
+when inactive. Custom middleware can also enforce authentication.
 
 If inspection fails, the command exits with status 1 and `--json` prints an
 `error` message. Use `goctl api validate --json` for source diagnostics.
