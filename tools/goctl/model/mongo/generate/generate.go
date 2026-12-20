@@ -2,6 +2,7 @@ package generate
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 
 	"github.com/zeromicro/go-zero/tools/goctl/config"
@@ -27,6 +28,20 @@ type Context struct {
 func Do(ctx *Context) error {
 	if ctx.Cfg == nil {
 		return errors.New("missing config")
+	}
+
+	owners := make(map[string]string)
+	for _, typ := range ctx.Types {
+		for _, suffix := range []string{"_types", "_model_gen", "_model"} {
+			name, err := format.FileNamingFormat(ctx.Cfg.NamingFormat, typ+suffix)
+			if err != nil {
+				return err
+			}
+			if prev, ok := owners[name]; ok && prev != typ {
+				return fmt.Errorf("types %q and %q generate the same file %q", prev, typ, name+".go")
+			}
+			owners[name] = typ
+		}
 	}
 
 	if err := generateTypes(ctx); err != nil {
