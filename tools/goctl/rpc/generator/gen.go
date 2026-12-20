@@ -73,6 +73,10 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		return err
 	}
 
+	if err := g.checkFilenames(proto, zctx); err != nil {
+		return err
+	}
+
 	if err := PrepareTemplates(zctx.TemplateHome, zctx.TemplateRemote, zctx.TemplateBranch); err != nil {
 		return err
 	}
