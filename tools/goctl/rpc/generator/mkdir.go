@@ -57,11 +57,21 @@ type (
 	}
 )
 
+func clientDirectory(proto parser.Proto, style string, multiple bool) (string, error) {
+	if multiple {
+		return "client", nil
+	}
+	name := proto.Service[0].Name
+	if strings.EqualFold(name, filepath.Base(proto.GoPackage)) {
+		return format.FileNamingFormat(style, name+"_client")
+	}
+	return strings.ToLower(stringx.From(name).ToCamel()), nil
+}
+
 func mkdir(ctx *ctx.ProjectContext, proto parser.Proto, conf *conf.Config, c *ZRpcContext) (DirContext,
 	error) {
 	inner := make(map[string]Dir)
 	etcDir := filepath.Join(ctx.WorkDir, "etc")
-	clientDir := filepath.Join(ctx.WorkDir, "client")
 	internalDir := filepath.Join(ctx.WorkDir, "internal")
 	configDir := filepath.Join(internalDir, "config")
 	logicDir := filepath.Join(internalDir, "logic")
@@ -87,22 +97,11 @@ func mkdir(ctx *ctx.ProjectContext, proto parser.Proto, conf *conf.Config, c *ZR
 		return filepath.ToSlash(pkg), nil
 	}
 
-	var callClientDir string
-	if !c.Multiple {
-		callDir := filepath.Join(ctx.WorkDir,
-			strings.ToLower(stringx.From(proto.Service[0].Name).ToCamel()))
-		if strings.EqualFold(proto.Service[0].Name, filepath.Base(proto.GoPackage)) {
-			var err error
-			clientDir, err = format.FileNamingFormat(conf.NamingFormat, proto.Service[0].Name+"_client")
-			if err != nil {
-				return nil, err
-			}
-			callDir = filepath.Join(ctx.WorkDir, clientDir)
-		}
-		callClientDir = callDir
-	} else {
-		callClientDir = clientDir
+	clientDir, err := clientDirectory(proto, conf.NamingFormat, c.Multiple)
+	if err != nil {
+		return nil, err
 	}
+	callClientDir := filepath.Join(ctx.WorkDir, clientDir)
 	if c.IsGenClient {
 		inner[call] = Dir{
 			Filename: callClientDir,

@@ -64,17 +64,21 @@ func TestCheckFilenames(t *testing.T) {
 		return proto
 	}
 	g := NewGenerator("gozero", false)
+	check := func(p parser.Proto, c *ZRpcContext) error {
+		_, err := g.planFiles(p, c)
+		return err
+	}
 	methods := parse(methodCollision)
-	require.NoError(t, g.checkFilenames(methods, &ZRpcContext{IsGenClient: true, ClientOnly: true}))
+	require.NoError(t, check(methods, &ZRpcContext{IsGenClient: true, ClientOnly: true}))
 	grouped := &ZRpcContext{Multiple: true, IsGenClient: true}
 	separate := parse(`service Users { rpc Ping(Input) returns (Output); }
 service Teams { rpc Ping(Input) returns (Output); }`)
-	require.NoError(t, g.checkFilenames(separate, grouped))
+	require.NoError(t, check(separate, grouped))
 
 	g.cfg.NamingFormat = "go_zero"
-	require.NoError(t, g.checkFilenames(methods, &ZRpcContext{}))
-	require.NoError(t, g.checkFilenames(parse(serviceCollision), grouped))
+	require.NoError(t, check(methods, &ZRpcContext{}))
+	require.NoError(t, check(parse(serviceCollision), grouped))
 
 	g.cfg.NamingFormat = "invalid"
-	require.ErrorIs(t, g.checkFilenames(methods, &ZRpcContext{}), format.ErrNamingFormat)
+	require.ErrorIs(t, check(methods, &ZRpcContext{}), format.ErrNamingFormat)
 }
