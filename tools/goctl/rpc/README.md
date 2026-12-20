@@ -13,7 +13,33 @@ goctl rpc is the RPC service code generation module of the `goctl` scaffold. It 
 - **Google well-known types**: Automatic recognition of supported `google.protobuf.*` types with correct Go imports
 - **Client generation**: Auto-generated RPC client wrapper code
 
-## Prerequisites
+## Locate RPC methods before generation
+
+```bash
+cd example/05-multiple-services
+goctl rpc inspect multi.proto --multiple --style go_zero
+goctl rpc inspect multi.proto --multiple --style go_zero --json
+```
+
+The table lists each service and method with its expected logic, server and
+client files relative to `--zrpc_out`. In this example, look for `SearchService.Search`
+in `internal/logic/searchservice/search_logic.go`.
+
+Use the same `--style`, `--multiple`, `-I`, and client options as generation.
+Use `--multiple` for a file with more than one service. With `--client-only`,
+only client paths appear. With `--client=false`, client paths are omitted.
+
+JSON includes the absolute source path and a `services` array. Each service
+lists its files and methods. Each method includes its declaration line,
+declared request and response types, streaming directions and logic path
+when enabled. Parse errors and filename collisions produce a JSON `error`
+and exit status 1.
+
+Inspection runs without protoc and writes no project files. It predicts paths
+without checking existing code. The parser can skip unresolved imports, so
+successful inspection does not guarantee that the proto compiles.
+
+## Prerequisites for generation
 
 ```bash
 # Install protoc plugins

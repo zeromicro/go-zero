@@ -261,6 +261,16 @@
         "remote": "{{.global.remote}}",
         "branch": "{{.global.branch}}"
       },
+      "inspect": {
+        "short": "List RPC methods and expected Go files without generating code",
+        "example": "goctl rpc inspect service.proto --multiple --json",
+        "json": "Print method details as JSON",
+        "multiple": "Group files by service and allow multiple services",
+        "style": "{{.global.style}}",
+        "client": "Include client files",
+        "client-only": "Show only client files",
+        "proto_path": "Directory to search for imported proto files"
+      },
       "protoc": {
         "short": "Generate grpc code",
         "example": "goctl rpc protoc xx.proto --go_out=./pb --go-grpc_out=./pb --zrpc_out=.",
