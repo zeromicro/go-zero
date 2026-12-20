@@ -126,10 +126,19 @@ goctl rpc protoc service.proto \
   --module=example.com/demo -I .
 ```
 
+在上述命令中添加 `--json`，即使同时使用 `--verbose`，标准输出也只包含一个 JSON 对象。文件路径相对于 `--zrpc_out`，按字典序排列。报告包含 goctl 生成的服务文件和 YAML 配置，不含模块初始化文件和 protoc 插件的输出。
+
+- `created` 列出新建的文件。
+- `regenerated` 列出重写的已有文件，即使内容没有变化也会列出。
+- `preserved` 列出跳过的已有文件，例如手动修改过的业务逻辑。
+
+生成成功时，`success` 为 true。生成失败时，命令以非零状态退出，返回 `success: false`、`error` 错误信息和失败前已完成的文件操作。已写入的文件不会回滚。
+
 **参数说明：**
 
 | 参数 | 缩写 | 类型 | 默认值 | 说明 |
 |------|------|------|--------|------|
+| `--json` | | bool | `false` | 以 JSON 格式报告 goctl 文件操作 |
 | `--zrpc_out` | | string | **必填** | zRPC 服务代码输出目录 |
 | `--go_out` | | string | **必填** | protoc Go 代码输出目录 |
 | `--go-grpc_out` | | string | **必填** | protoc gRPC 代码输出目录 |

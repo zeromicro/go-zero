@@ -138,7 +138,9 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		err = g.GenCall(dirCtx, proto, g.cfg, zctx)
 	}
 
-	console.NewColorConsole().MarkDone()
+	if g.onSave == nil {
+		console.NewColorConsole().MarkDone()
+	}
 
 	return err
 }

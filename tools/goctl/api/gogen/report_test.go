@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
@@ -51,14 +52,14 @@ func setupReport(t *testing.T) {
 	require.NoError(t, os.WriteFile(VarStringAPI, []byte(reportAPI), 0644))
 }
 
-func runReport(t *testing.T) generationReport {
+func runReport(t *testing.T) genreport.Report {
 	t.Helper()
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("json", true, "")
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	err := GoCommand(cmd, nil)
-	var r generationReport
+	var r genreport.Report
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &r))
 	require.Equal(t, err == nil, r.Success)
 	if err != nil {
@@ -252,7 +253,7 @@ func TestGenerationReportLegacyParser(t *testing.T) {
 
 func TestGenerationReportFileErrors(t *testing.T) {
 	setupReport(t)
-	out := generator{dir: VarStringDir, report: &generationReport{}}
+	out := generator{dir: VarStringDir, report: &genreport.Report{}}
 	require.Error(t, out.genFile(fileGenConfig{filename: "bad\x00name"}))
 	require.Error(t, out.genFile(fileGenConfig{filename: "bad.go", builtinTemplate: "{{.Missing}}", data: struct{}{}}))
 	require.NoFileExists(t, filepath.Join(VarStringDir, "bad.go"))

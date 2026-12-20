@@ -27,6 +27,9 @@ func (g *Generator) GenConfig(ctx DirContext, _ parser.Proto, cfg *conf.Config) 
 
 	fileName := filepath.Join(dir.Filename, configFilename+".go")
 	if pathx.FileExists(fileName) {
+		if g.onSave != nil {
+			g.onSave(fileName, true, false)
+		}
 		return nil
 	}
 
@@ -35,5 +38,11 @@ func (g *Generator) GenConfig(ctx DirContext, _ parser.Proto, cfg *conf.Config) 
 		return err
 	}
 
-	return os.WriteFile(fileName, []byte(text), os.ModePerm)
+	if err := os.WriteFile(fileName, []byte(text), os.ModePerm); err != nil {
+		return err
+	}
+	if g.onSave != nil {
+		g.onSave(fileName, false, true)
+	}
+	return nil
 }
