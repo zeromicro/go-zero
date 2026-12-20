@@ -53,9 +53,9 @@ func dockerCommand(_ *cobra.Command, _ []string) (err error) {
 	branch := varStringBranch
 	timezone := varStringTZ
 	if len(remote) > 0 {
-		repo, _ := util.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
+		home, err = util.CloneIntoGitHome(remote, branch)
+		if err != nil {
+			return fmt.Errorf("clone docker templates: %w", err)
 		}
 	}
 
