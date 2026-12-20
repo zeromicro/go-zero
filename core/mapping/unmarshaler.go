@@ -383,38 +383,22 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 
 			targetValue.SetMapIndex(key, innerValue)
 		default:
+			val := keythValue
 			switch v := keythData.(type) {
-			case bool:
-				if dereffedElemKind != reflect.Bool {
-					return emptyValue, errTypeMismatch
-				}
-
-				targetValue.SetMapIndex(key, reflect.ValueOf(v))
-			case string:
-				if dereffedElemKind != reflect.String {
-					return emptyValue, errTypeMismatch
-				}
-
-				val := reflect.ValueOf(v)
-				if !val.Type().AssignableTo(dereffedElemType) {
-					return emptyValue, errTypeMismatch
-				}
-
-				targetValue.SetMapIndex(key, val)
+			case bool, string:
+				val = reflect.ValueOf(v)
 			case json.Number:
-				target := reflect.New(dereffedElemType)
-				if err := setValueFromString(dereffedElemKind, target.Elem(), v.String()); err != nil {
+				val = reflect.New(dereffedElemType).Elem()
+				if err := setValueFromString(dereffedElemKind, val, v.String()); err != nil {
 					return emptyValue, err
 				}
-
-				targetValue.SetMapIndex(key, target.Elem())
-			default:
-				if dereffedElemKind != keythValue.Kind() {
-					return emptyValue, errTypeMismatch
-				}
-
-				targetValue.SetMapIndex(key, keythValue)
 			}
+
+			if val.Kind() != dereffedElemKind || !val.Type().AssignableTo(dereffedElemType) {
+				return emptyValue, errTypeMismatch
+			}
+
+			SetMapIndexValue(elemType, targetValue, key, val)
 		}
 	}
 

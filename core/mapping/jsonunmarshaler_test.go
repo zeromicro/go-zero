@@ -482,6 +482,61 @@ func TestUnmarshalBytesMap(t *testing.T) {
 	assert.Equal(t, 2, c.Persons["second"])
 }
 
+func TestUnmarshalBytesMapScalarPtr(t *testing.T) {
+	t.Run("bool", func(t *testing.T) {
+		var c struct {
+			Flags map[string]*bool
+		}
+		content := []byte(`{"Flags": {"first": true, "second": false}}`)
+
+		assert.NoError(t, UnmarshalJsonBytes(content, &c))
+		on, off := true, false
+		assert.Equal(t, map[string]*bool{"first": &on, "second": &off}, c.Flags)
+	})
+
+	t.Run("string", func(t *testing.T) {
+		var c struct {
+			Labels map[string]*string
+		}
+		content := []byte(`{"Labels": {"first": "one", "second": ""}}`)
+
+		assert.NoError(t, UnmarshalJsonBytes(content, &c))
+		one, empty := "one", ""
+		assert.Equal(t, map[string]*string{"first": &one, "second": &empty}, c.Labels)
+	})
+
+	t.Run("number", func(t *testing.T) {
+		var c struct {
+			Limits map[string]*int64
+		}
+		content := []byte(`{"Limits": {"first": 42, "second": 0}}`)
+
+		assert.NoError(t, UnmarshalJsonBytes(content, &c))
+		limit, zero := int64(42), int64(0)
+		assert.Equal(t, map[string]*int64{"first": &limit, "second": &zero}, c.Limits)
+	})
+
+	t.Run("type mismatch", func(t *testing.T) {
+		var c struct {
+			Flags map[string]*bool
+		}
+		content := []byte(`{"Flags": {"first": "true"}}`)
+
+		assert.ErrorIs(t, UnmarshalJsonBytes(content, &c), errTypeMismatch)
+	})
+}
+
+func TestUnmarshalJsonMapScalarPtr(t *testing.T) {
+	var c struct {
+		Limits map[string]*int
+	}
+	content := map[string]any{"Limits": map[string]int{"first": 42}}
+
+	assert.NoError(t, UnmarshalJsonMap(content, &c))
+	limit := 42
+	assert.Equal(t, &limit, c.Limits["first"])
+}
+
 func TestUnmarshalBytesMapStruct(t *testing.T) {
 	var c struct {
 		Persons map[string]struct {
