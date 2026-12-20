@@ -56,10 +56,11 @@ func deploymentCommand(_ *cobra.Command, _ []string) error {
 	remote := varStringRemote
 	branch := varStringBranch
 	if len(remote) > 0 {
-		repo, _ := util.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
+		repo, err := util.CloneIntoGitHome(remote, branch)
+		if err != nil {
+			return fmt.Errorf("clone kube templates: %w", err)
 		}
+		home = repo
 	}
 
 	if len(home) > 0 {
