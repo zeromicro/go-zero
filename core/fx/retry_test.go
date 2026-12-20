@@ -101,6 +101,41 @@ func TestRetryWithInterval(t *testing.T) {
 	})
 }
 
+func TestRetryWaitsOnlyBetweenAttempts(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	failure := errors.New("operation failed")
+
+	for _, tc := range []struct {
+		name         string
+		attempts     int
+		timeout      time.Duration
+		wantCalls    int
+		wantElapsed  time.Duration
+		wantDeadline bool
+	}{
+		{"single attempt", 1, 0, 1, 0, false},
+		{"three attempts", 3, 0, 3, 2 * interval, false},
+		{"deadline after last failure", 1, interval / 2, 1, 0, false},
+		{"deadline between attempts", 3, interval / 2, 1, interval / 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				var calls int
+				err := DoWithRetry(func() error {
+					calls++
+					return failure
+				}, WithRetry(tc.attempts), WithInterval(interval), WithTimeout(tc.timeout))
+
+				assert.Equal(t, tc.wantCalls, calls)
+				assert.Equal(t, tc.wantElapsed, time.Since(start))
+				assert.ErrorIs(t, err, failure)
+				assert.Equal(t, tc.wantDeadline, errors.Is(err, context.DeadlineExceeded))
+			})
+		})
+	}
+}
+
 func TestRetryWithWithIgnoreErrors(t *testing.T) {
 	ignoreErr1 := errors.New("ignore error1")
 	ignoreErr2 := errors.New("ignore error2")
