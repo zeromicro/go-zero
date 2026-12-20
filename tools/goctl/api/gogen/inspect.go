@@ -32,6 +32,7 @@ type routeInfo struct {
 	JWT           string           `json:"jwt,omitempty"`
 	JWTTransition string           `json:"jwtTransition,omitempty"`
 	Signature     bool             `json:"signature,omitempty"`
+	SSE           bool             `json:"sse,omitempty"`
 	HandlerFile   string           `json:"handlerFile"`
 	LogicFile     string           `json:"logicFile"`
 }
@@ -109,6 +110,7 @@ func inspectAPI(filename, style string) (*inspection, error) {
 				JWT:           g.GetAnnotation("jwt"),
 				JWTTransition: g.GetAnnotation(jwtTransKey),
 				Signature:     g.GetAnnotation("signature") == "true",
+				SSE:           g.GetAnnotation("sse") == "true",
 				HandlerFile:   path.Join(dir, handler+".go"),
 				LogicFile:     path.Join(getLogicFolderPath(g, r), logic+".go"),
 			})

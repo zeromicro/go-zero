@@ -166,10 +166,14 @@ func TestInspectRouteSource(t *testing.T) {
 	}
 }
 
-func TestInspectRouteAuth(t *testing.T) {
-	const source = `@server (
+func TestInspectRouteAnnotations(t *testing.T) {
+	const source = `type Event {
+ Message string
+}
+@server (
  jwt: Auth
  signature: true
+ sse: false
 )
 service demo-api {
  @handler Accounts
@@ -179,10 +183,11 @@ service demo-api {
  jwtTransition: Staff
  signature: false
  middleware: Audit
+ sse: true
 )
 service demo-api {
  @handler Staff
- get /staff
+ get /staff returns (Event)
 }
 service demo-api {
  @handler Ping
@@ -203,11 +208,13 @@ service demo-api {
 			require.Equal(t, "Auth", accounts["jwt"])
 			require.Equal(t, true, accounts["signature"])
 			require.NotContains(t, accounts, "jwtTransition")
+			require.NotContains(t, accounts, "sse")
 			require.Equal(t, "Staff", staff["jwtTransition"])
+			require.Equal(t, true, staff["sse"])
 			require.NotContains(t, staff, "signature")
 			require.NotContains(t, staff, "jwt")
 			require.Equal(t, []any{"Audit"}, staff["middleware"])
-			for _, key := range []string{"jwt", "jwtTransition", "signature"} {
+			for _, key := range []string{"jwt", "jwtTransition", "signature", "sse"} {
 				require.NotContains(t, ping, key)
 			}
 		})
