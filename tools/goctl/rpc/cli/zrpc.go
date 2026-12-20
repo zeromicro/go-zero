@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
 	"github.com/zeromicro/go-zero/tools/goctl/rpc/generator"
 )
 
@@ -17,7 +18,18 @@ var (
 
 // ZRPC generates grpc code directly by protoc and generates
 // zrpc code by goctl.
-func ZRPC(_ *cobra.Command, args []string) error {
+func ZRPC(cmd *cobra.Command, args []string) error {
+	if cmd != nil {
+		if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+			report := genreport.New()
+			err := generateRPC(args, report)
+			return report.Finish(cmd, err)
+		}
+	}
+	return generateRPC(args, nil)
+}
+
+func generateRPC(args []string, report *genreport.Report) error {
 	if VarBoolClientOnly && !VarBoolClient {
 		return errors.New("--client-only cannot be combined with --client=false")
 	}
@@ -73,7 +85,28 @@ func ZRPC(_ *cobra.Command, args []string) error {
 	ctx.TemplateHome = VarStringHome
 	ctx.TemplateRemote = VarStringRemote
 	ctx.TemplateBranch = VarStringBranch
-	g := generator.NewGenerator(style, verbose)
+	var onSave func(string, bool, bool)
+	if report != nil {
+		onSave = func(path string, existed, written bool) {
+			name, err := filepath.Rel(zrpcOut, path)
+			if err != nil {
+				name = path
+			}
+			name = filepath.ToSlash(name)
+			switch {
+			case !written:
+				report.Preserved = append(report.Preserved, name)
+			case existed:
+				report.Regenerated = append(report.Regenerated, name)
+			default:
+				report.Created = append(report.Created, name)
+			}
+		}
+	}
+	g, err := generator.NewGeneratorWithReport(style, verbose, onSave)
+	if err != nil {
+		return err
+	}
 	return g.Generate(&ctx)
 }
 

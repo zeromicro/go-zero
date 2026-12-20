@@ -273,6 +273,7 @@
       },
       "protoc": {
         "short": "Generate grpc code",
+        "json": "Report created, regenerated and preserved goctl files as JSON",
         "example": "goctl rpc protoc xx.proto --go_out=./pb --go-grpc_out=./pb --zrpc_out=.",
         "multiple": "Generated in multiple rpc service mode",
         "zrpc_out": "The zrpc output directory",

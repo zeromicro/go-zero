@@ -114,7 +114,7 @@ func (g *Generator) genCallGroup(ctx DirContext, proto parser.Proto, cfg *conf.C
 		extraImportLines := buildExtraImportLines(extraImports)
 		aliasKeys := alias.Keys()
 		sort.Strings(aliasKeys)
-		if err = util.With("shared").GoFmt(true).Parse(text).SaveTo(map[string]any{
+		if err = util.With("shared").GoFmt(true).Parse(text).OnSave(g.onSave).SaveTo(map[string]any{
 			"name":           callFilename,
 			"alias":          strings.Join(aliasKeys, pathx.NL),
 			"head":           head,
@@ -190,7 +190,7 @@ func (g *Generator) genCallInCompatibility(ctx DirContext, proto parser.Proto,
 	extraImportLines := buildExtraImportLines(extraImports)
 	aliasKeys := alias.Keys()
 	sort.Strings(aliasKeys)
-	return util.With("shared").GoFmt(true).Parse(text).SaveTo(map[string]any{
+	return util.With("shared").GoFmt(true).Parse(text).OnSave(g.onSave).SaveTo(map[string]any{
 		"name":           callFilename,
 		"alias":          strings.Join(aliasKeys, pathx.NL),
 		"head":           head,

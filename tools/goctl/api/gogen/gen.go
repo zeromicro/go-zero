@@ -18,6 +18,7 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/golang"
 )
 
@@ -50,22 +51,13 @@ func GoCommand(cmd *cobra.Command, _ []string) error {
 		return out.check(cmd, asJSON)
 	}
 	if asJSON {
-		out.report = &generationReport{
-			Created:     []string{},
-			Regenerated: []string{},
-			Preserved:   []string{},
-		}
+		out.report = genreport.New()
 	}
 	err := out.run()
 	if !asJSON {
 		return err
 	}
-	cmd.SilenceUsage = true
-	if writeErr := out.report.write(cmd.OutOrStdout(), err); writeErr != nil {
-		return writeErr
-	}
-	cmd.SilenceErrors = true
-	return err
+	return out.report.Finish(cmd, err)
 }
 
 func (out *generator) run() error {

@@ -152,10 +152,19 @@ goctl rpc protoc service.proto \
   --module=example.com/demo -I .
 ```
 
+Add `--json` to any example above to print one JSON object instead of progress messages, even with `--verbose`. Paths are sorted and relative to `--zrpc_out`. The report covers goctl service files, including YAML, and excludes module setup and protoc plugin outputs.
+
+- `created` lists new files.
+- `regenerated` lists existing files rewritten even when the bytes stayed the same.
+- `preserved` lists existing files deliberately skipped, such as edited logic.
+
+On success, `success` is true. If generation fails, the command exits nonzero and returns `success: false`, an `error` string and the operations completed before failure. Files already written remain on disk.
+
 **Flags:**
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
+| `--json` | | bool | `false` | Report goctl file operations as JSON |
 | `--zrpc_out` | | string | **required** | Output directory for zRPC service code |
 | `--go_out` | | string | **required** | Output directory for protoc Go code |
 | `--go-grpc_out` | | string | **required** | Output directory for protoc gRPC code |
