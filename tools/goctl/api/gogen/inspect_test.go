@@ -165,3 +165,51 @@ func TestInspectRouteSource(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectRouteAuth(t *testing.T) {
+	const source = `@server (
+ jwt: Auth
+ signature: true
+)
+service demo-api {
+ @handler Accounts
+ get /accounts
+}
+@server (
+ jwtTransition: Staff
+ signature: false
+ middleware: Audit
+)
+service demo-api {
+ @handler Staff
+ get /staff
+}
+service demo-api {
+ @handler Ping
+ get /ping
+}
+`
+	file := filepath.Join(t.TempDir(), "auth.api")
+	require.NoError(t, os.WriteFile(file, []byte(source), 0644))
+	for _, mode := range []string{env.ExperimentalOn, env.ExperimentalOff} {
+		t.Run(mode, func(t *testing.T) {
+			env.Set(t, env.GoctlExperimental, mode)
+			var buf bytes.Buffer
+			require.NoError(t, inspectCommand(file, "gozero", true, &buf))
+			var report struct{ Routes []map[string]any }
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &report))
+			require.Len(t, report.Routes, 3)
+			accounts, ping, staff := report.Routes[0], report.Routes[1], report.Routes[2]
+			require.Equal(t, "Auth", accounts["jwt"])
+			require.Equal(t, true, accounts["signature"])
+			require.NotContains(t, accounts, "jwtTransition")
+			require.Equal(t, "Staff", staff["jwtTransition"])
+			require.NotContains(t, staff, "signature")
+			require.NotContains(t, staff, "jwt")
+			require.Equal(t, []any{"Audit"}, staff["middleware"])
+			for _, key := range []string{"jwt", "jwtTransition", "signature"} {
+				require.NotContains(t, ping, key)
+			}
+		})
+	}
+}

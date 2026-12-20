@@ -21,16 +21,19 @@ type inspection struct {
 }
 
 type routeInfo struct {
-	Source      spec.RouteSource `json:"source"`
-	Method      string           `json:"method"`
-	Path        string           `json:"path"`
-	Group       string           `json:"group"`
-	Handler     string           `json:"handler"`
-	Request     string           `json:"request"`
-	Response    string           `json:"response"`
-	Middleware  []string         `json:"middleware"`
-	HandlerFile string           `json:"handlerFile"`
-	LogicFile   string           `json:"logicFile"`
+	Source        spec.RouteSource `json:"source"`
+	Method        string           `json:"method"`
+	Path          string           `json:"path"`
+	Group         string           `json:"group"`
+	Handler       string           `json:"handler"`
+	Request       string           `json:"request"`
+	Response      string           `json:"response"`
+	Middleware    []string         `json:"middleware"`
+	JWT           string           `json:"jwt,omitempty"`
+	JWTTransition string           `json:"jwtTransition,omitempty"`
+	Signature     bool             `json:"signature,omitempty"`
+	HandlerFile   string           `json:"handlerFile"`
+	LogicFile     string           `json:"logicFile"`
 }
 
 // InspectCommand lists routes and the Go files that api go would generate.
@@ -95,16 +98,19 @@ func inspectAPI(filename, style string) (*inspection, error) {
 				return nil, err
 			}
 			result.Routes = append(result.Routes, routeInfo{
-				Source:      r.Source,
-				Method:      strings.ToUpper(r.Method),
-				Path:        spec.JoinRoutePath(g.GetAnnotation(spec.RoutePrefixKey), r.Path),
-				Group:       routeGroup(g, r),
-				Handler:     r.Handler,
-				Request:     r.RequestTypeName(),
-				Response:    r.ResponseTypeName(),
-				Middleware:  middleware,
-				HandlerFile: path.Join(dir, handler+".go"),
-				LogicFile:   path.Join(getLogicFolderPath(g, r), logic+".go"),
+				Source:        r.Source,
+				Method:        strings.ToUpper(r.Method),
+				Path:          spec.JoinRoutePath(g.GetAnnotation(spec.RoutePrefixKey), r.Path),
+				Group:         routeGroup(g, r),
+				Handler:       r.Handler,
+				Request:       r.RequestTypeName(),
+				Response:      r.ResponseTypeName(),
+				Middleware:    middleware,
+				JWT:           g.GetAnnotation("jwt"),
+				JWTTransition: g.GetAnnotation(jwtTransKey),
+				Signature:     g.GetAnnotation("signature") == "true",
+				HandlerFile:   path.Join(dir, handler+".go"),
+				LogicFile:     path.Join(getLogicFolderPath(g, r), logic+".go"),
 			})
 		}
 	}
