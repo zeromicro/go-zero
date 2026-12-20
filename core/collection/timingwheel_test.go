@@ -198,21 +198,28 @@ func TestTimingWheel_MoveTimerSoon(t *testing.T) {
 // Exercise concurrent entry reads and writes under the race detector (#5922).
 func TestTimingWheel_MoveTimerSoonRace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
 		var values []any
-		tw, err := NewTimingWheel(testStep, 8, func(k, v any) {
+		tw, err := NewTimingWheelWithTicker(testStep, 8, func(k, v any) {
 			values = append(values, v)
-		})
+		}, ticker)
 		require.NoError(t, err)
 		defer tw.Stop()
 
-		for i := range 200 {
+		const updates = 200
+		for i := range updates {
 			tw.SetTimer("job", i, 5*testStep)
 			tw.MoveTimer("job", testStep/2)
 			tw.SetTimer("job", -i, 5*testStep)
 		}
-		time.Sleep(5 * testStep)
+		for range 4 {
+			ticker.Tick()
+		}
 		synctest.Wait()
-		require.Equal(t, []any{-199}, values)
+		require.Empty(t, values)
+		ticker.Tick()
+		synctest.Wait()
+		require.Equal(t, []any{1 - updates}, values)
 	})
 }
 
