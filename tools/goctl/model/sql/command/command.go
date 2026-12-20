@@ -245,14 +245,7 @@ func fromDDL(arg ddlArg) error {
 		return err
 	}
 
-	for _, file := range files {
-		err = generator.StartFromDDL(file, arg.cache, arg.strict, arg.database)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return generator.StartFromDDLFiles(files, arg.cache, arg.strict, arg.database)
 }
 
 type dataSourceArg struct {
