@@ -268,13 +268,11 @@ type dataSourceArg struct {
 func fromMysqlDataSource(arg dataSourceArg) error {
 	log := console.NewConsole(arg.idea)
 	if len(arg.url) == 0 {
-		log.Error("%v", "expected data source of mysql, but nothing found")
-		return nil
+		return errors.New("expected data source of mysql, but nothing found")
 	}
 
 	if len(arg.tablePat) == 0 {
-		log.Error("%v", "expected table or table globbing patterns, but nothing found")
-		return nil
+		return errors.New("expected table or table globbing patterns, but nothing found")
 	}
 
 	dsn, err := mysql.ParseDSN(arg.url)
@@ -338,13 +336,11 @@ type pgDataSourceArg struct {
 func fromPostgreSqlDataSource(arg pgDataSourceArg) error {
 	log := console.NewConsole(arg.idea)
 	if len(arg.url) == 0 {
-		log.Error("%v", "expected data source of postgresql, but nothing found")
-		return nil
+		return errors.New("expected data source of postgresql, but nothing found")
 	}
 
 	if len(arg.tablePat) == 0 {
-		log.Error("%v", "expected table or table globbing patterns, but nothing found")
-		return nil
+		return errors.New("expected table or table globbing patterns, but nothing found")
 	}
 	db := postgres.New(arg.url)
 	im := model.NewPostgreSqlModel(db)
