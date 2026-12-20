@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/model/internal/templates"
 	"github.com/zeromicro/go-zero/tools/goctl/model/mongo/generate"
-	file "github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
@@ -41,19 +41,8 @@ func Action(_ *cobra.Command, _ []string) error {
 	easy := VarBoolEasy
 	o := strings.TrimSpace(VarStringDir)
 	s := VarStringStyle
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	if len(tp) == 0 {

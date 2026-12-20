@@ -12,13 +12,12 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/postgres"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/model/internal/templates"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/command/migrationnotes"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/gen"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/model"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/util"
-	file "github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/console"
-	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 var (
@@ -68,17 +67,8 @@ func MysqlDDL(_ *cobra.Command, _ []string) error {
 	idea := VarBoolIdea
 	style := VarStringStyle
 	database := VarStringDatabase
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 	cfg, err := config.NewConfig(style)
 	if err != nil {
@@ -110,17 +100,8 @@ func MySqlDataSource(_ *cobra.Command, _ []string) error {
 	cache := VarBoolCache
 	idea := VarBoolIdea
 	style := VarStringStyle
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	tableValue := VarStringSliceTable
@@ -201,17 +182,8 @@ func PostgreSqlDataSource(_ *cobra.Command, _ []string) error {
 	idea := VarBoolIdea
 	style := VarStringStyle
 	schema := VarStringSchema
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	if len(schema) == 0 {
