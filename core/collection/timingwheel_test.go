@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/lang"
-	"github.com/zeromicro/go-zero/core/stringx"
 	"github.com/zeromicro/go-zero/core/syncx"
 	"github.com/zeromicro/go-zero/core/timex"
 )
@@ -164,17 +163,62 @@ func TestTimingWheel_MoveTimer(t *testing.T) {
 
 func TestTimingWheel_MoveTimerSoon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run := syncx.NewAtomicBool()
-		tw, _ := NewTimingWheel(testStep, 3, func(k, v any) {
-			assert.True(t, run.CompareAndSwap(false, true))
+		ticker := timex.NewFakeTicker()
+		var runs int
+		tw, err := NewTimingWheelWithTicker(testStep, 8, func(k, v any) {
+			runs++
 			assert.Equal(t, "any", k)
-			assert.Equal(t, 3, v.(int))
-		})
+			assert.Equal(t, 3, v)
+		}, ticker)
+		require.NoError(t, err)
 		defer tw.Stop()
-		tw.SetTimer("any", 3, testStep*4)
-		tw.MoveTimer("any", testStep>>1)
+
+		// Place the original deadline in the slot just scanned.
+		ticker.Tick()
 		synctest.Wait()
-		assert.True(t, run.True())
+		require.NoError(t, tw.SetTimer("any", 3, 8*testStep))
+		require.NoError(t, tw.MoveTimer("any", testStep/2))
+		synctest.Wait()
+		require.Zero(t, runs)
+
+		ticker.Tick()
+		synctest.Wait()
+		require.Equal(t, 1, runs)
+
+		// Passing the original deadline must not trigger a second callback.
+		for range 8 {
+			ticker.Tick()
+		}
+		synctest.Wait()
+		require.Equal(t, 1, runs)
+	})
+}
+
+// Exercise concurrent entry reads and writes under the race detector (#5922).
+func TestTimingWheel_MoveTimerSoonRace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
+		var values []any
+		tw, err := NewTimingWheelWithTicker(testStep, 8, func(k, v any) {
+			values = append(values, v)
+		}, ticker)
+		require.NoError(t, err)
+		defer tw.Stop()
+
+		const updates = 200
+		for i := range updates {
+			tw.SetTimer("job", i, 5*testStep)
+			tw.MoveTimer("job", testStep/2)
+			tw.SetTimer("job", -i, 5*testStep)
+		}
+		for range 4 {
+			ticker.Tick()
+		}
+		synctest.Wait()
+		require.Empty(t, values)
+		ticker.Tick()
+		synctest.Wait()
+		require.Equal(t, []any{1 - updates}, values)
 	})
 }
 
@@ -211,10 +255,47 @@ func TestTimingWheel_RemoveTimer(t *testing.T) {
 	})
 }
 
+func checkTimerDeadline(t *testing.T, slots, elapsed, setAt int, moves ...int) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
+		var runs int
+		tw, err := NewTimingWheelWithTicker(testStep, slots, func(key, value any) {
+			assert.Equal(t, 1, key)
+			assert.Equal(t, 2, value)
+			runs++
+		}, ticker)
+		require.NoError(t, err)
+		defer tw.Stop()
+
+		tick := func() {
+			ticker.Tick()
+			synctest.Wait()
+		}
+		for range elapsed {
+			tick()
+		}
+		require.NoError(t, tw.SetTimer(1, 2, testStep*time.Duration(setAt)))
+		deadline := setAt
+		for _, move := range moves {
+			require.NoError(t, tw.MoveTimer(1, testStep*time.Duration(move)))
+			deadline = move
+		}
+		synctest.Wait()
+		require.Zero(t, runs)
+		for i := 1; i < deadline; i++ {
+			tick()
+			require.Zero(t, runs, "tick %d", i)
+		}
+		tick()
+		require.Equal(t, 1, runs, "tick %d", deadline)
+	})
+}
+
 func TestTimingWheel_SetTimer(t *testing.T) {
 	tests := []struct {
 		slots int
-		setAt time.Duration
+		setAt int
 	}{
 		{
 			slots: 5,
@@ -247,40 +328,10 @@ func TestTimingWheel_SetTimer(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
-		t.Run(stringx.RandId(), func(t *testing.T) {
+		name := fmt.Sprintf("slots=%d/setAt=%d", test.slots, test.setAt)
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				var count int32
-				ticker := timex.NewFakeTicker()
-				tick := func() {
-					atomic.AddInt32(&count, 1)
-					ticker.Tick()
-					synctest.Wait()
-				}
-				var actual int32
-				done := make(chan lang.PlaceholderType)
-				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-					assert.Equal(t, 1, key.(int))
-					assert.Equal(t, 2, value.(int))
-					actual = atomic.LoadInt32(&count)
-					close(done)
-				}, ticker)
-				assert.Nil(t, err)
-				defer tw.Stop()
-
-				tw.SetTimer(1, 2, testStep*test.setAt)
-
-				for {
-					select {
-					case <-done:
-						assert.Equal(t, int32(test.setAt), actual)
-						return
-					default:
-						tick()
-					}
-				}
-			})
+			checkTimerDeadline(t, test.slots, 0, test.setAt)
 		})
 	}
 }
@@ -288,8 +339,8 @@ func TestTimingWheel_SetTimer(t *testing.T) {
 func TestTimingWheel_SetAndMoveThenStart(t *testing.T) {
 	tests := []struct {
 		slots  int
-		setAt  time.Duration
-		moveAt time.Duration
+		setAt  int
+		moveAt int
 	}{
 		{
 			slots:  5,
@@ -329,39 +380,10 @@ func TestTimingWheel_SetAndMoveThenStart(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
-		t.Run(stringx.RandId(), func(t *testing.T) {
+		name := fmt.Sprintf("slots=%d/setAt=%d/moveAt=%d", test.slots, test.setAt, test.moveAt)
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				var count int32
-				ticker := timex.NewFakeTicker()
-				tick := func() {
-					atomic.AddInt32(&count, 1)
-					ticker.Tick()
-					synctest.Wait()
-				}
-				var actual int32
-				done := make(chan lang.PlaceholderType)
-				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-					actual = atomic.LoadInt32(&count)
-					close(done)
-				}, ticker)
-				assert.Nil(t, err)
-				defer tw.Stop()
-
-				tw.SetTimer(1, 2, testStep*test.setAt)
-				tw.MoveTimer(1, testStep*test.moveAt)
-
-				for {
-					select {
-					case <-done:
-						assert.Equal(t, int32(test.moveAt), actual)
-						return
-					default:
-						tick()
-					}
-				}
-			})
+			checkTimerDeadline(t, test.slots, 0, test.setAt, test.moveAt)
 		})
 	}
 }
@@ -369,9 +391,9 @@ func TestTimingWheel_SetAndMoveThenStart(t *testing.T) {
 func TestTimingWheel_SetAndMoveTwice(t *testing.T) {
 	tests := []struct {
 		slots       int
-		setAt       time.Duration
-		moveAt      time.Duration
-		moveAgainAt time.Duration
+		setAt       int
+		moveAt      int
+		moveAgainAt int
 	}{
 		{
 			slots:       5,
@@ -418,40 +440,10 @@ func TestTimingWheel_SetAndMoveTwice(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
-		t.Run(stringx.RandId(), func(t *testing.T) {
+		name := fmt.Sprintf("slots=%d/setAt=%d/moveAt=%d/moveAgainAt=%d", test.slots, test.setAt, test.moveAt, test.moveAgainAt)
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				var count int32
-				ticker := timex.NewFakeTicker()
-				tick := func() {
-					atomic.AddInt32(&count, 1)
-					ticker.Tick()
-					synctest.Wait()
-				}
-				var actual int32
-				done := make(chan lang.PlaceholderType)
-				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-					actual = atomic.LoadInt32(&count)
-					close(done)
-				}, ticker)
-				assert.Nil(t, err)
-				defer tw.Stop()
-
-				tw.SetTimer(1, 2, testStep*test.setAt)
-				tw.MoveTimer(1, testStep*test.moveAt)
-				tw.MoveTimer(1, testStep*test.moveAgainAt)
-
-				for {
-					select {
-					case <-done:
-						assert.Equal(t, int32(test.moveAgainAt), actual)
-						return
-					default:
-						tick()
-					}
-				}
-			})
+			checkTimerDeadline(t, test.slots, 0, test.setAt, test.moveAt, test.moveAgainAt)
 		})
 	}
 }
@@ -459,8 +451,8 @@ func TestTimingWheel_SetAndMoveTwice(t *testing.T) {
 func TestTimingWheel_ElapsedAndSet(t *testing.T) {
 	tests := []struct {
 		slots   int
-		elapsed time.Duration
-		setAt   time.Duration
+		elapsed int
+		setAt   int
 	}{
 		{
 			slots:   5,
@@ -500,42 +492,10 @@ func TestTimingWheel_ElapsedAndSet(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
-		t.Run(stringx.RandId(), func(t *testing.T) {
+		name := fmt.Sprintf("slots=%d/elapsed=%d/setAt=%d", test.slots, test.elapsed, test.setAt)
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				var count int32
-				ticker := timex.NewFakeTicker()
-				tick := func() {
-					atomic.AddInt32(&count, 1)
-					ticker.Tick()
-					synctest.Wait()
-				}
-				var actual int32
-				done := make(chan lang.PlaceholderType)
-				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-					actual = atomic.LoadInt32(&count)
-					close(done)
-				}, ticker)
-				assert.Nil(t, err)
-				defer tw.Stop()
-
-				for i := 0; i < int(test.elapsed); i++ {
-					tick()
-				}
-
-				tw.SetTimer(1, 2, testStep*test.setAt)
-
-				for {
-					select {
-					case <-done:
-						assert.Equal(t, int32(test.elapsed+test.setAt), actual)
-						return
-					default:
-						tick()
-					}
-				}
-			})
+			checkTimerDeadline(t, test.slots, test.elapsed, test.setAt)
 		})
 	}
 }
@@ -543,9 +503,9 @@ func TestTimingWheel_ElapsedAndSet(t *testing.T) {
 func TestTimingWheel_ElapsedAndSetThenMove(t *testing.T) {
 	tests := []struct {
 		slots   int
-		elapsed time.Duration
-		setAt   time.Duration
-		moveAt  time.Duration
+		elapsed int
+		setAt   int
+		moveAt  int
 	}{
 		{
 			slots:   5,
@@ -592,43 +552,10 @@ func TestTimingWheel_ElapsedAndSetThenMove(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
-		t.Run(stringx.RandId(), func(t *testing.T) {
+		name := fmt.Sprintf("slots=%d/elapsed=%d/setAt=%d/moveAt=%d", test.slots, test.elapsed, test.setAt, test.moveAt)
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				var count int32
-				ticker := timex.NewFakeTicker()
-				tick := func() {
-					atomic.AddInt32(&count, 1)
-					ticker.Tick()
-					synctest.Wait()
-				}
-				var actual int32
-				done := make(chan lang.PlaceholderType)
-				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-					actual = atomic.LoadInt32(&count)
-					close(done)
-				}, ticker)
-				assert.Nil(t, err)
-				defer tw.Stop()
-
-				for i := 0; i < int(test.elapsed); i++ {
-					tick()
-				}
-
-				tw.SetTimer(1, 2, testStep*test.setAt)
-				tw.MoveTimer(1, testStep*test.moveAt)
-
-				for {
-					select {
-					case <-done:
-						assert.Equal(t, int32(test.elapsed+test.moveAt), actual)
-						return
-					default:
-						tick()
-					}
-				}
-			})
+			checkTimerDeadline(t, test.slots, test.elapsed, test.setAt, test.moveAt)
 		})
 	}
 }

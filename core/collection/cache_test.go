@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/core/mathx"
 )
 
 var errDummy = errors.New("dummy")
@@ -27,6 +29,40 @@ func TestCacheSet(t *testing.T) {
 	value, ok = cache.Get("second")
 	assert.True(t, ok)
 	assert.Equal(t, "second element", value)
+}
+
+func TestCacheSetWithExpireSoon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// NewCache starts a permanent stats loop that cannot exit the synctest bubble.
+		cache := &Cache{
+			data:           make(map[string]any),
+			expire:         time.Minute,
+			lruCache:       emptyLruCache,
+			unstableExpiry: mathx.NewUnstable(expiryDeviation),
+			stats:          &cacheStat{},
+		}
+		tw, err := NewTimingWheel(time.Second, slots, func(k, v any) {
+			cache.Del(k.(string))
+		})
+		require.NoError(t, err)
+		defer tw.Stop()
+		cache.timingWheel = tw
+
+		cache.Set("key", "old")
+		cache.SetWithExpire("key", "new", 500*time.Millisecond)
+
+		// A sub-second update must keep the new value until the first tick.
+		time.Sleep(time.Second - time.Nanosecond)
+		synctest.Wait()
+		value, ok := cache.Get("key")
+		require.True(t, ok)
+		require.Equal(t, "new", value)
+
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		_, ok = cache.Get("key")
+		assert.False(t, ok)
+	})
 }
 
 func TestCacheDel(t *testing.T) {
