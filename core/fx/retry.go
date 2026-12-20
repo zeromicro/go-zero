@@ -78,7 +78,7 @@ func retry(ctx context.Context, fn func(context.Context, int) error, opts ...Ret
 			return berr.Err()
 		}
 
-		if options.interval > 0 {
+		if options.interval > 0 && i+1 < options.times {
 			select {
 			case <-ctx.Done():
 				berr.Add(ctx.Err())
