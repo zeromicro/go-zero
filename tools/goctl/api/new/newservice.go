@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zeromicro/go-zero/tools/goctl/api/gogen"
+	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
 	conf "github.com/zeromicro/go-zero/tools/goctl/config"
-	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
@@ -46,6 +46,10 @@ func CreateServiceCommand(_ *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err := apiutil.PrepareTemplates(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
+	}
+
 	err = pathx.MkdirIfNotExist(abs)
 	if err != nil {
 		return err
@@ -60,17 +64,6 @@ func CreateServiceCommand(_ *cobra.Command, args []string) error {
 	}
 
 	defer fp.Close()
-
-	if len(VarStringRemote) > 0 {
-		repo, _ := util.CloneIntoGitHome(VarStringRemote, VarStringBranch)
-		if len(repo) > 0 {
-			VarStringHome = repo
-		}
-	}
-
-	if len(VarStringHome) > 0 {
-		pathx.RegisterGoctlHome(VarStringHome)
-	}
 
 	text, err := pathx.LoadTemplate(category, apiTemplateFile, apiTemplate)
 	if err != nil {

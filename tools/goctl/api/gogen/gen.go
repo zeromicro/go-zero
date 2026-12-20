@@ -19,8 +19,6 @@ import (
 	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/golang"
-	"github.com/zeromicro/go-zero/tools/goctl/util"
-	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 const tmpFile = "%s-%d"
@@ -77,18 +75,8 @@ func (out *generator) run() error {
 	if out.dir == "" {
 		return errors.New("missing -dir")
 	}
-	home := VarStringHome
-	if VarStringRemote != "" {
-		repo, err := util.CloneIntoGitHome(VarStringRemote, VarStringBranch)
-		if err != nil && out.report != nil {
-			return err
-		}
-		if repo != "" {
-			home = repo
-		}
-	}
-	if home != "" {
-		pathx.RegisterGoctlHome(home)
+	if err := apiutil.PrepareTemplates(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 	return out.generate(VarStringAPI, "", VarStringStyle, VarBoolWithTest)
 }
