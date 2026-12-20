@@ -1,6 +1,7 @@
 package collection
 
 import (
+	"fmt"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/lang"
 	"github.com/zeromicro/go-zero/core/stringx"
 	"github.com/zeromicro/go-zero/core/syncx"
@@ -634,9 +636,9 @@ func TestTimingWheel_ElapsedAndSetThenMove(t *testing.T) {
 func TestTimingWheel_MoveTimerAfterTicks(t *testing.T) {
 	tests := []struct {
 		slots  int
-		setAt  time.Duration
+		setAt  int
 		ticks  int
-		moveAt time.Duration
+		moveAt int
 	}{
 		{slots: 6, setAt: 20, ticks: 3, moveAt: 14},
 		{slots: 12, setAt: 18, ticks: 4, moveAt: 23},
@@ -647,42 +649,43 @@ func TestTimingWheel_MoveTimerAfterTicks(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		test := test
-		t.Run(stringx.RandId(), func(t *testing.T) {
-			t.Parallel()
+		name := fmt.Sprintf("slots=%d/set=%d/ticks=%d/move=%d", test.slots, test.setAt, test.ticks, test.moveAt)
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ticker := timex.NewFakeTicker()
+				var runs int
+				tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
+					runs++
+				}, ticker)
+				require.NoError(t, err)
+				defer tw.Stop()
 
-			var count int32
-			ticker := timex.NewFakeTicker()
-			tick := func() {
-				atomic.AddInt32(&count, 1)
-				ticker.Tick()
-				time.Sleep(time.Millisecond * 10)
-			}
-			var actual int32
-			done := make(chan lang.PlaceholderType)
-			tw, err := NewTimingWheelWithTicker(testStep, test.slots, func(key, value any) {
-				actual = atomic.LoadInt32(&count)
-				close(done)
-			}, ticker)
-			assert.Nil(t, err)
-			defer tw.Stop()
+				tick := func() {
+					ticker.Tick()
+					synctest.Wait()
+				}
 
-			tw.SetTimer(1, 2, testStep*test.setAt)
-			for i := 0; i < test.ticks; i++ {
-				tick()
-			}
-			tw.MoveTimer(1, testStep*test.moveAt)
-			time.Sleep(time.Millisecond * 10)
-
-			for {
-				select {
-				case <-done:
-					assert.Equal(t, int32(test.ticks)+int32(test.moveAt), actual)
-					return
-				default:
+				require.NoError(t, tw.SetTimer(1, 2, testStep*time.Duration(test.setAt)))
+				for range test.ticks {
 					tick()
 				}
-			}
+				require.Zero(t, runs)
+
+				require.NoError(t, tw.MoveTimer(1, testStep*time.Duration(test.moveAt)))
+				for i := 1; i < test.moveAt; i++ {
+					tick()
+					require.Zero(t, runs, "tick %d after move", i)
+				}
+
+				tick()
+				require.Equal(t, 1, runs)
+
+				// Advance past the original deadline to catch duplicate callbacks.
+				for range test.setAt {
+					tick()
+				}
+				require.Equal(t, 1, runs)
+			})
 		})
 	}
 }
