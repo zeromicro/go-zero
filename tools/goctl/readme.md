@@ -63,6 +63,10 @@ from its `@server` block removes `"jwt": "Auth"` from the route's JSON.
 `"signature": true` when request signing is enabled. These fields are omitted
 when inactive. Custom middleware can also enforce authentication.
 
+Routes in an `@server` group with `sse: true` include `"sse": true` for
+server-sent events. Other routes omit the field. When this setting changes,
+review the handler and logic files that regeneration preserves.
+
 If inspection fails, the command exits with status 1 and `--json` prints an
 `error` message. Use `goctl api validate --json` for source diagnostics.
 
