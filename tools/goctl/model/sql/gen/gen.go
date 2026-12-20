@@ -3,8 +3,10 @@ package gen
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zeromicro/go-zero/tools/goctl/config"
@@ -112,12 +114,20 @@ func newDefaultOption() Option {
 }
 
 func (g *defaultGenerator) StartFromDDL(filename string, withCache, strict bool, database string) error {
-	modelList, err := g.genFromDDL(filename, withCache, strict, database)
-	if err != nil {
-		return err
-	}
+	return g.StartFromDDLFiles([]string{filename}, withCache, strict, database)
+}
 
-	return g.createFile(modelList)
+// StartFromDDLFiles checks for filename collisions across all matched DDL files before writing.
+func (g *defaultGenerator) StartFromDDLFiles(files []string, withCache, strict bool, database string) error {
+	models := make(map[string]*codeTuple)
+	for _, file := range files {
+		tables, err := g.genFromDDL(file, withCache, strict, database)
+		if err != nil {
+			return err
+		}
+		maps.Copy(models, tables)
+	}
+	return g.createFile(models)
 }
 
 func (g *defaultGenerator) StartFromInformationSchema(tables map[string]*model.Table, withCache, strict bool) error {
@@ -159,22 +169,30 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 		return err
 	}
 
-	for tableName, codes := range modelList {
-		tn := stringx.From(tableName)
-		modelFilename, err := format.FileNamingFormat(g.cfg.NamingFormat,
-			fmt.Sprintf("%s_model", tn.Source()))
+	// Both the generated and custom files share the same sanitized name.
+	owners := make(map[string]string, len(modelList))
+	for _, table := range slices.Sorted(maps.Keys(modelList)) {
+		formatted, err := format.FileNamingFormat(g.cfg.NamingFormat, table+"_model")
 		if err != nil {
 			return err
 		}
+		base := util.SafeString(formatted)
+		if prev, ok := owners[base]; ok {
+			return fmt.Errorf("tables %q and %q generate the same file %q", prev, table, base+"_gen.go")
+		}
+		owners[base] = table
+	}
 
-		name := util.SafeString(modelFilename) + "_gen.go"
+	for base, table := range owners {
+		codes := modelList[table]
+		name := base + "_gen.go"
 		filename := filepath.Join(dirAbs, name)
 		err = os.WriteFile(filename, []byte(codes.modelCode), os.ModePerm)
 		if err != nil {
 			return err
 		}
 
-		name = util.SafeString(modelFilename) + ".go"
+		name = base + ".go"
 		filename = filepath.Join(dirAbs, name)
 		if pathx.FileExists(filename) {
 			g.Warning("%s already exists, ignored.", name)
