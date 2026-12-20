@@ -3,9 +3,11 @@ package gogen
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -16,8 +18,16 @@ import (
 )
 
 type inspection struct {
-	Service string      `json:"service"`
-	Routes  []routeInfo `json:"routes"`
+	Service string                 `json:"service"`
+	Routes  []routeInfo            `json:"routes"`
+	Types   map[string][]fieldInfo `json:"types,omitzero"`
+}
+
+type fieldInfo struct {
+	Name   string      `json:"name"`
+	Type   string      `json:"type"`
+	JSON   string      `json:"json,omitempty"`
+	Fields []fieldInfo `json:"fields,omitempty"`
 }
 
 type routeInfo struct {
@@ -43,7 +53,11 @@ func InspectCommand(cmd *cobra.Command, _ []string) error {
 	filename, _ := flags.GetString("api")
 	style, _ := flags.GetString("style")
 	asJSON, _ := flags.GetBool("json")
-	report, err := inspectAPI(filename, style)
+	withTypes, _ := flags.GetBool("types")
+	if withTypes && !asJSON {
+		return errors.New("--types requires --json")
+	}
+	report, err := inspectAPI(filename, style, withTypes)
 	out := cmd.OutOrStdout()
 	if asJSON {
 		if err == nil {
@@ -67,7 +81,7 @@ func InspectCommand(cmd *cobra.Command, _ []string) error {
 	return w.Flush()
 }
 
-func inspectAPI(filename, style string) (*inspection, error) {
+func inspectAPI(filename, style string, withTypes bool) (*inspection, error) {
 	// Give both parsers the same absolute base for resolving imports.
 	if filename != "" {
 		abs, err := filepath.Abs(filename)
@@ -81,6 +95,14 @@ func inspectAPI(filename, style string) (*inspection, error) {
 		return nil, err
 	}
 	result := &inspection{Service: api.Service.Name, Routes: []routeInfo{}}
+	if withTypes {
+		result.Types = make(map[string][]fieldInfo, len(api.Types))
+		for _, tp := range api.Types {
+			if st, ok := tp.(spec.DefineStruct); ok {
+				result.Types[st.Name()] = inspectFields(st.Members)
+			}
+		}
+	}
 	for _, g := range api.Service.Groups {
 		middleware := []string{}
 		for m := range strings.SplitSeq(g.GetAnnotation("middleware"), ",") {
@@ -120,4 +142,19 @@ func inspectAPI(filename, style string) (*inspection, error) {
 		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Method, b.Method))
 	})
 	return result, nil
+}
+
+// Keep named types as references so shared or recursive types are only reported once.
+func inspectFields(members []spec.Member) []fieldInfo {
+	fields := make([]fieldInfo, 0, len(members))
+	for _, m := range members {
+		tag := reflect.StructTag(strings.Trim(m.Tag, "`"))
+		field := fieldInfo{Name: m.Name, Type: m.Type.Name(), JSON: tag.Get("json")}
+		if nested, ok := m.Type.(spec.NestedStruct); ok {
+			field.Type = "struct"
+			field.Fields = inspectFields(nested.Members)
+		}
+		fields = append(fields, field)
+	}
+	return fields
 }

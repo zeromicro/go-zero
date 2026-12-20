@@ -48,7 +48,8 @@
         "short": "List API routes and expected Go handler and logic files without generating code",
         "api": "{{.goctl.api.api}}",
         "style": "{{.global.style}}",
-        "json": "Print route details as JSON"
+        "json": "Print route details as JSON",
+        "types": "Include declared fields and JSON tags in --json output"
       },
       "new": {
         "short": "Fast create api service",

@@ -3,6 +3,7 @@ package gogen
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,11 +15,15 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 )
 
-func inspectCommand(file, style string, asJSON bool, out io.Writer) error {
+func inspectCommand(file, style string, asJSON bool, out io.Writer, flags ...string) error {
 	cmd := &cobra.Command{}
 	cmd.Flags().String("api", file, "")
 	cmd.Flags().String("style", style, "")
 	cmd.Flags().Bool("json", asJSON, "")
+	cmd.Flags().Bool("types", false, "")
+	if err := cmd.ParseFlags(flags); err != nil {
+		return err
+	}
 	cmd.SetOut(out)
 	return InspectCommand(cmd, nil)
 }
@@ -113,6 +118,7 @@ func TestInspectText(t *testing.T) {
 func TestInspectErrors(t *testing.T) {
 	setupReport(t)
 	var buf bytes.Buffer
+	require.ErrorContains(t, inspectCommand(VarStringAPI, "gozero", false, &buf, "--types"), "--types requires --json")
 	require.ErrorContains(t, inspectCommand("", "gozero", false, &buf), "missing -api")
 	require.Empty(t, buf.String())
 	require.Error(t, inspectCommand(VarStringAPI, "invalid", true, &buf))
@@ -133,7 +139,7 @@ func TestInspectLegacy(t *testing.T) {
 	setupReport(t)
 	env.Set(t, env.GoctlExperimental, env.ExperimentalOff)
 	require.NoError(t, os.WriteFile(VarStringAPI, []byte(apiHasMiddleware), 0644))
-	report, err := inspectAPI(VarStringAPI, "goZero")
+	report, err := inspectAPI(VarStringAPI, "goZero", false)
 	require.NoError(t, err)
 	require.Len(t, report.Routes, 1)
 	require.Equal(t, "internal/handler/greetHandler.go", report.Routes[0].HandlerFile)
@@ -156,7 +162,7 @@ func TestInspectRouteSource(t *testing.T) {
 	for _, mode := range []string{env.ExperimentalOn, env.ExperimentalOff} {
 		t.Run(mode, func(t *testing.T) {
 			env.Set(t, env.GoctlExperimental, mode)
-			got, err := inspectAPI("api/demo.api", "gozero")
+			got, err := inspectAPI("api/demo.api", "gozero", false)
 			require.NoError(t, err)
 			require.Len(t, got.Routes, 3)
 			require.Equal(t, spec.RouteSource{File: filepath.Join(root, "api/nested/demo.api"), Line: 5}, got.Routes[0].Source)
@@ -219,4 +225,67 @@ service demo-api {
 			}
 		})
 	}
+}
+
+func TestInspectTypes(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.api")
+	shared := filepath.Join(dir, "profile.api")
+	const source = `import "profile.api"
+type Account {
+ Owner Profile ` + "`json:\"owner\"`" + `
+ Related []Profile
+}
+service demo-api {
+ @handler Save
+ post /accounts (Account) returns (Profile)
+}
+`
+	require.NoError(t, os.WriteFile(file, []byte(source), 0644))
+	for _, mode := range []string{env.ExperimentalOn, env.ExperimentalOff} {
+		t.Run(mode, func(t *testing.T) {
+			env.Set(t, env.GoctlExperimental, mode)
+			for _, tc := range []struct{ typ, tag string }{
+				{"int64", "id,optional"},
+				{"int32", "id,optional"},
+				{"int32", "accountId,optional"},
+			} {
+				body := "type Profile {\n Id " + tc.typ + " `json:\"" + tc.tag + "\"`\n}\n"
+				require.NoError(t, os.WriteFile(shared, []byte(body), 0644))
+				var buf bytes.Buffer
+				require.NoError(t, inspectCommand(file, "gozero", true, &buf, "--types"))
+				var report struct{ Types json.RawMessage }
+				require.NoError(t, json.Unmarshal(buf.Bytes(), &report))
+				require.JSONEq(t, fmt.Sprintf(`{
+					"Account":[{"name":"Owner","type":"Profile","json":"owner"},{"name":"Related","type":"[]Profile"}],
+					"Profile":[{"name":"Id","type":%q,"json":%q}]
+				}`, tc.typ, tc.tag), string(report.Types))
+			}
+		})
+	}
+}
+
+func TestInspectNestedTypes(t *testing.T) {
+	env.Set(t, env.GoctlExperimental, env.ExperimentalOn)
+	file := filepath.Join(t.TempDir(), "tree.api")
+	const tree = `type Node {
+ Next *Node
+ Detail {
+  Code int64 ` + "`json:\"code\"`" + `
+ }
+}
+service demo-api {
+ @handler Root
+ get /root returns (Node)
+}
+`
+	require.NoError(t, os.WriteFile(file, []byte(tree), 0644))
+	var buf bytes.Buffer
+	require.NoError(t, inspectCommand(file, "gozero", true, &buf, "--types"))
+	var report struct{ Types json.RawMessage }
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &report))
+	require.JSONEq(t, `{"Node":[
+		{"name":"Next","type":"*Node"},
+		{"name":"Detail","type":"struct","fields":[{"name":"Code","type":"int64","json":"code"}]}
+	]}`, string(report.Types))
 }

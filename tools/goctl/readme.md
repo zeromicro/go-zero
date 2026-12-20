@@ -70,6 +70,35 @@ review the handler and logic files that regeneration preserves.
 If inspection fails, the command exits with status 1 and `--json` prints an
 `error` message. Use `goctl api validate --json` for source diagnostics.
 
+## Compare request and response fields
+
+```sh
+goctl api inspect --api demo.api --json --types
+```
+
+`--types` adds a `types` object to the JSON report. Each named struct appears
+once, including imported and unused declarations. For example, a route with
+response type `Account` can refer to a shared `Profile` through its owner.
+
+```json
+{
+  "types": {
+    "Account": [{"name": "Owner", "type": "Profile", "json": "owner"}],
+    "Profile": [{"name": "Id", "type": "int64", "json": "id,optional"}]
+  }
+}
+```
+
+Compare fields by name between snapshots. A change to `Profile.Id` from
+`int64` to `int32`, or from `id,optional` to `accountId,optional`, is visible
+even when the route still returns `Account`. Follow references from each
+route's `request` and `response` to identify affected routes.
+
+The `json` value includes tag options when present. Named references retain
+their declared type, such as `[]Profile` or `*Profile`. Anonymous structs
+include a nested `fields` list. Inspection reports declarations and leaves
+compatibility decisions to the caller.
+
 ## Validate an API from a script
 
 ```sh
