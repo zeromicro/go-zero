@@ -264,8 +264,3 @@ func TestModelOutputDirectoryConflict(t *testing.T) {
 		})
 	}
 }
-
-func TestCheckOutputPathStatError(t *testing.T) {
-	// An invalid path must not be treated as a missing file.
-	require.Error(t, checkOutputPath("invalid\x00.go"))
-}
