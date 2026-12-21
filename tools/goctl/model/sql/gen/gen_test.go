@@ -241,3 +241,31 @@ func TestDDLFilesPreflightErrors(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }
+
+func TestModelOutputDirectoryConflict(t *testing.T) {
+	for _, name := range []string{"usersmodel_gen.go", "usersmodel.go", "vars.go"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			g, err := NewDefaultGenerator("cache", dir, &config.Config{NamingFormat: config.DefaultFormat})
+			require.NoError(t, err)
+			require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0755))
+			sibling := filepath.Join(dir, "ordersmodel_gen.go")
+			require.NoError(t, os.WriteFile(sibling, []byte("original"), 0644))
+
+			err = g.createFile(map[string]*codeTuple{"orders": {}, "users": {}})
+			require.ErrorContains(t, err, name)
+			require.ErrorContains(t, err, "directory")
+			data, err := os.ReadFile(sibling)
+			require.NoError(t, err)
+			require.Equal(t, "original", string(data))
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 2)
+		})
+	}
+}
+
+func TestCheckOutputPathStatError(t *testing.T) {
+	// An invalid path must not be treated as a missing file.
+	require.Error(t, checkOutputPath("invalid\x00.go"))
+}
