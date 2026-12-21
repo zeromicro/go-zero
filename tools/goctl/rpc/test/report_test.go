@@ -57,10 +57,26 @@ func TestRPCProtocReport(t *testing.T) {
 		}
 	}
 	write := func(path, data string) { require.NoError(t, os.WriteFile(path, []byte(data), 0644)) }
-	write("go.mod", "module example.com/demo\n")
 	const source = `syntax="proto3"; package demo; option go_package="./pb";
  message Key {}
  service Store { rpc Get(Key) returns(Key); `
+	const imported = `syntax="proto3"; package demo; option go_package="./pb";
+ import "common.proto";
+ service Store { rpc Get(common.Key) returns(common.Key); }`
+	write("demo.proto", imported)
+	var result map[string]any
+	require.NoError(t, json.Unmarshal([]byte(run(1, "--json")), &result))
+	require.Equal(t, false, result["success"])
+	require.Contains(t, result["error"], "common.proto")
+	require.Empty(t, result["created"])
+	require.Empty(t, result["regenerated"])
+	require.Empty(t, result["preserved"])
+	require.NoFileExists(t, "go.mod")
+	require.NoDirExists(t, "etc")
+	require.NoDirExists(t, "internal")
+	require.NoDirExists(t, "store")
+
+	write("go.mod", "module example.com/demo\n")
 	write("demo.proto", source+"}")
 	require.JSONEq(t, `{
   "success": true,
@@ -98,12 +114,16 @@ func TestRPCProtocReport(t *testing.T) {
   "regenerated": [],
   "preserved": []
 }`, run(0, "--json", "--multiple", "--client-only"))
-	write("demo.proto", source+"rpc Bad(Missing) returns(Key);}")
-	var result map[string]any
+	// A later server write failure should still report the completed scaffold files.
+	require.NoError(t, os.MkdirAll("fresh/internal/server/storeserver.go", 0755))
+	result = nil
 	require.NoError(t, json.Unmarshal([]byte(run(1, "--json", "--zrpc_out=fresh")), &result))
 	require.Equal(t, false, result["success"])
-	require.NotEmpty(t, result["error"])
-	require.Equal(t, []any{"etc/demo.yaml"}, result["created"])
+	require.Contains(t, result["error"], "storeserver.go")
+	require.Equal(t, []any{
+		"etc/demo.yaml", "internal/config/config.go", "internal/logic/getlogic.go",
+		"internal/logic/putlogic.go", "internal/svc/servicecontext.go",
+	}, result["created"])
 	require.FileExists(t, "fresh/etc/demo.yaml")
 	require.Empty(t, result["preserved"])
 	require.Empty(t, result["regenerated"])

@@ -13,13 +13,15 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
-// GenPb generates the pb.go file, which is a layer of packaging for protoc to generate gprc,
-// but the commands and flags in protoc are not completely joined in goctl. At present, proto_path(-I) is introduced
+// GenPb runs protoc and records the generated package directories.
 func (g *Generator) GenPb(ctx DirContext, c *ZRpcContext) error {
-	return g.genPbDirect(ctx, c)
+	if err := g.runProtoc(c); err != nil {
+		return err
+	}
+	return g.setPbDir(ctx, c)
 }
 
-func (g *Generator) genPbDirect(ctx DirContext, c *ZRpcContext) error {
+func (g *Generator) runProtoc(c *ZRpcContext) error {
 	pwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -32,10 +34,7 @@ func (g *Generator) genPbDirect(ctx DirContext, c *ZRpcContext) error {
 
 	g.log.Debug("[command]: %s", protocCmd)
 	_, err = execx.Run(protocCmd, pwd)
-	if err != nil {
-		return err
-	}
-	return g.setPbDir(ctx, c)
+	return err
 }
 
 // buildProtocCmd resolves all transitively imported proto files and appends

@@ -158,7 +158,7 @@ Add `--json` to any example above to print one JSON object instead of progress m
 - `regenerated` lists existing files rewritten even when the bytes stayed the same.
 - `preserved` lists existing files deliberately skipped, such as edited logic.
 
-On success, `success` is true. If generation fails, the command exits nonzero and returns `success: false`, an `error` string and the operations completed before failure. Files already written remain on disk.
+On success, `success` is true. If generation fails, the command exits nonzero and returns `success: false`, an `error` string and the operations completed before failure. Files already written remain on disk. A failed protoc command leaves no new Go module or service scaffold. Output directories and any files written by protoc itself may remain.
 
 **Flags:**
 
