@@ -180,7 +180,21 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 		if prev, ok := owners[base]; ok {
 			return fmt.Errorf("tables %q and %q generate the same file %q", prev, table, base+"_gen.go")
 		}
+		for _, name := range []string{base + "_gen.go", base + ".go"} {
+			if err := checkOutputPath(filepath.Join(dirAbs, name)); err != nil {
+				return err
+			}
+		}
 		owners[base] = table
+	}
+
+	varFilename, err := format.FileNamingFormat(g.cfg.NamingFormat, "vars")
+	if err != nil {
+		return err
+	}
+	varsPath := filepath.Join(dirAbs, varFilename+".go")
+	if err := checkOutputPath(varsPath); err != nil {
+		return err
 	}
 
 	for base, table := range owners {
@@ -204,13 +218,6 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 		}
 	}
 
-	// generate error file
-	varFilename, err := format.FileNamingFormat(g.cfg.NamingFormat, "vars")
-	if err != nil {
-		return err
-	}
-
-	filename := filepath.Join(dirAbs, varFilename+".go")
 	text, err := pathx.LoadTemplate(category, errTemplateFile, template.Error)
 	if err != nil {
 		return err
@@ -218,12 +225,26 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 
 	err = util.With("vars").Parse(text).SaveTo(map[string]any{
 		"pkg": g.pkg,
-	}, filename, false)
+	}, varsPath, false)
 	if err != nil {
 		return err
 	}
 
 	g.Success("Done.")
+	return nil
+}
+
+func checkOutputPath(path string) error {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("model output %q is a directory", path)
+	}
 	return nil
 }
 
