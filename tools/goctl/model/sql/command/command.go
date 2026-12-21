@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/postgres"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
 	"github.com/zeromicro/go-zero/tools/goctl/model/internal/templates"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/command/migrationnotes"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/gen"
@@ -56,8 +58,21 @@ var (
 var errNotMatched = errors.New("sql not matched")
 
 // MysqlDDL generates model code from ddl
-func MysqlDDL(_ *cobra.Command, _ []string) error {
-	migrationnotes.BeforeCommands(VarStringDir, VarStringStyle)
+func MysqlDDL(cmd *cobra.Command, _ []string) error {
+	if cmd != nil {
+		if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+			report := genreport.New()
+			err := generateDDL(report, cmd.ErrOrStderr())
+			return report.Finish(cmd, err)
+		}
+	}
+	return generateDDL(nil, nil)
+}
+
+func generateDDL(report *genreport.Report, warnings io.Writer) error {
+	if report == nil {
+		migrationnotes.BeforeCommands(VarStringDir, VarStringStyle)
+	}
 	if VarBoolCache && len(VarStringCachePrefix) == 0 {
 		return errors.New("cache prefix is empty")
 	}
@@ -76,6 +91,8 @@ func MysqlDDL(_ *cobra.Command, _ []string) error {
 	}
 
 	arg := ddlArg{
+		report:        report,
+		warnings:      warnings,
 		src:           src,
 		dir:           dir,
 		cfg:           cfg,
@@ -214,6 +231,8 @@ func PostgreSqlDataSource(_ *cobra.Command, _ []string) error {
 }
 
 type ddlArg struct {
+	report        *genreport.Report
+	warnings      io.Writer
 	src, dir      string
 	cfg           *config.Config
 	cache, idea   bool
@@ -239,8 +258,13 @@ func fromDDL(arg ddlArg) error {
 		return errNotMatched
 	}
 
-	generator, err := gen.NewDefaultGenerator(arg.prefix, arg.dir, arg.cfg,
-		gen.WithConsoleOption(log), gen.WithIgnoreColumns(arg.ignoreColumns))
+	opts := []gen.Option{gen.WithConsoleOption(log), gen.WithIgnoreColumns(arg.ignoreColumns)}
+	if arg.report != nil {
+		opts = append(opts, gen.WithDDLReport(func(path string, existed, written bool) {
+			arg.report.Record(filepath.Base(path), existed, written)
+		}, arg.warnings))
+	}
+	generator, err := gen.NewDefaultGenerator(arg.prefix, arg.dir, arg.cfg, opts...)
 	if err != nil {
 		return err
 	}

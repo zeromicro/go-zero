@@ -25,6 +25,7 @@ func init() {
 		mongoCmdFlags        = mongoCmd.Flags()
 	)
 
+	ddlCmdFlags.Bool("json", false, "")
 	ddlCmdFlags.StringVarP(&command.VarStringSrc, "src", "s")
 	ddlCmdFlags.StringVarP(&command.VarStringDir, "dir", "d")
 	ddlCmdFlags.StringVar(&command.VarStringStyle, "style")

@@ -92,15 +92,7 @@ func generateRPC(args []string, report *genreport.Report) error {
 			if err != nil {
 				name = path
 			}
-			name = filepath.ToSlash(name)
-			switch {
-			case !written:
-				report.Preserved = append(report.Preserved, name)
-			case existed:
-				report.Regenerated = append(report.Regenerated, name)
-			default:
-				report.Created = append(report.Created, name)
-			}
+			report.Record(filepath.ToSlash(name), existed, written)
 		}
 	}
 	g, err := generator.NewGeneratorWithReport(style, verbose, onSave)

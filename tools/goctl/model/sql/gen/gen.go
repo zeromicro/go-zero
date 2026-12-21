@@ -3,6 +3,7 @@ package gen
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -33,6 +34,8 @@ type (
 		isPostgreSql  bool
 		ignoreColumns []string
 		prefix        string
+		onSave        func(string, bool, bool)
+		warn          func(string, ...any)
 	}
 
 	// Option defines a function with argument defaultGenerator
@@ -93,6 +96,17 @@ func WithConsoleOption(c console.Console) Option {
 	}
 }
 
+// WithDDLReport reports completed saves instead of printing generation progress.
+func WithDDLReport(onSave func(string, bool, bool), warnings io.Writer) Option {
+	return func(g *defaultGenerator) {
+		g.Console = console.NewColorConsole(false)
+		g.onSave = onSave
+		g.warn = func(format string, args ...any) {
+			fmt.Fprintf(warnings, format+"\n", args...)
+		}
+	}
+}
+
 // WithIgnoreColumns ignores the columns while insert or update rows.
 func WithIgnoreColumns(ignoreColumns []string) Option {
 	return func(generator *defaultGenerator) {
@@ -110,6 +124,7 @@ func WithPostgreSql() Option {
 func newDefaultOption() Option {
 	return func(generator *defaultGenerator) {
 		generator.Console = console.NewColorConsole()
+		generator.warn = console.Warning
 	}
 }
 
@@ -199,21 +214,10 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 
 	for base, table := range owners {
 		codes := modelList[table]
-		name := base + "_gen.go"
-		filename := filepath.Join(dirAbs, name)
-		err = os.WriteFile(filename, []byte(codes.modelCode), os.ModePerm)
-		if err != nil {
+		if err := g.saveModel(base+"_gen.go", codes.modelCode, true); err != nil {
 			return err
 		}
-
-		name = base + ".go"
-		filename = filepath.Join(dirAbs, name)
-		if pathx.FileExists(filename) {
-			g.Warning("%s already exists, ignored.", name)
-			continue
-		}
-		err = os.WriteFile(filename, []byte(codes.modelCustomCode), os.ModePerm)
-		if err != nil {
+		if err := g.saveModel(base+".go", codes.modelCustomCode, false); err != nil {
 			return err
 		}
 	}
@@ -223,7 +227,7 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 		return err
 	}
 
-	err = util.With("vars").Parse(text).SaveTo(map[string]any{
+	err = util.With("vars").Parse(text).OnSave(g.onSave).SaveTo(map[string]any{
 		"pkg": g.pkg,
 	}, varsPath, false)
 	if err != nil {
@@ -231,6 +235,23 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 	}
 
 	g.Success("Done.")
+	return nil
+}
+
+func (g *defaultGenerator) saveModel(name, code string, overwrite bool) error {
+	path := filepath.Join(g.dir, name)
+	existed := (!overwrite || g.onSave != nil) && pathx.FileExists(path)
+	write := overwrite || !existed
+	if write {
+		if err := os.WriteFile(path, []byte(code), os.ModePerm); err != nil {
+			return err
+		}
+	} else {
+		g.Warning("%s already exists, ignored.", name)
+	}
+	if g.onSave != nil {
+		g.onSave(path, existed, write)
+	}
 	return nil
 }
 
@@ -253,7 +274,7 @@ func (g *defaultGenerator) genFromDDL(filename string, withCache, strict bool, d
 	map[string]*codeTuple, error,
 ) {
 	m := make(map[string]*codeTuple)
-	tables, err := parser.Parse(filename, database, strict)
+	tables, err := parser.ParseWithWarnings(filename, database, strict, g.warn)
 	if err != nil {
 		return nil, err
 	}

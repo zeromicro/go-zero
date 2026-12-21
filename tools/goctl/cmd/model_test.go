@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/json"
 	"flag"
 	"os"
 	"os/exec"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
 )
 
 func TestModelCommandProcess(t *testing.T) {
@@ -70,4 +73,67 @@ func TestModelRemoteCloneFailure(t *testing.T) {
 			require.NotContains(t, output, "expected data source")
 		})
 	}
+}
+
+func TestModelDDLJSON(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	const ddl = "CREATE TABLE users (id bigint NOT NULL AUTO_INCREMENT, name varchar(50) NOT NULL, PRIMARY KEY (id));"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "demo.sql"), []byte(ddl), 0644))
+	run := func(dir string, success bool) genreport.Report {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestModelCommandProcess$", "--", "mysql", "ddl", "--src", "demo.sql", "--dir", dir, "--home", home, "--json")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GOCTL_TEST_MODEL_PROCESS=1", "HOME="+home, "USERPROFILE="+home)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		data, err := cmd.Output()
+		require.Contains(t, stderr.String(), "DEFAULT")
+		if success {
+			require.NoError(t, err)
+		} else {
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit)
+			require.Equal(t, 1, exit.ExitCode())
+			require.NotContains(t, stderr.String(), "Usage:")
+		}
+		var result genreport.Report
+		require.NoError(t, json.Unmarshal(data, &result), string(data))
+		require.Equal(t, success, result.Success)
+		require.NotNil(t, result.Created)
+		require.NotNil(t, result.Regenerated)
+		require.NotNil(t, result.Preserved)
+		return result
+	}
+	fresh := run("out", true)
+	require.Equal(t, []string{"usersmodel.go", "usersmodel_gen.go", "vars.go"}, fresh.Created)
+	require.Empty(t, fresh.Regenerated)
+	require.Empty(t, fresh.Preserved)
+	for _, name := range []string{"usersmodel.go", "vars.go"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "out", name), []byte("// local"), 0644))
+	}
+	again := run("out", true)
+	require.Empty(t, again.Created)
+	require.Equal(t, []string{"usersmodel_gen.go"}, again.Regenerated)
+	require.Equal(t, []string{"usersmodel.go", "vars.go"}, again.Preserved)
+	for _, name := range again.Preserved {
+		data, err := os.ReadFile(filepath.Join(root, "out", name))
+		require.NoError(t, err)
+		require.Equal(t, "// local", string(data))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "blocked", "vars.go"), 0755))
+	blocked := run("blocked", false)
+	require.Contains(t, blocked.Error, "vars.go")
+	require.Empty(t, blocked.Created)
+	require.Empty(t, blocked.Regenerated)
+	require.Empty(t, blocked.Preserved)
+
+	// The shared template runs only after all table files have been saved.
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "model"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "model", "err.tpl"), []byte("{{"), 0644))
+	partial := run("partial", false)
+	require.Contains(t, partial.Error, "template parse error")
+	require.Equal(t, []string{"usersmodel.go", "usersmodel_gen.go"}, partial.Created)
+	require.Empty(t, partial.Regenerated)
+	require.Empty(t, partial.Preserved)
+	require.NoFileExists(t, filepath.Join(root, "partial", "vars.go"))
 }

@@ -187,6 +187,7 @@
         },
         "ddl": {
           "short": "Generate mysql model from ddl",
+          "json": "Report created, regenerated and preserved model files as JSON",
           "src": "The path or path globbing patterns of the ddl",
           "dir": "{{.goctl.model.dir}}",
           "style": "{{.global.style}}",
