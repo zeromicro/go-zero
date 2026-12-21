@@ -25,6 +25,8 @@ type Context struct {
 	Easy   bool
 	Output string
 	Cfg    *config.Config
+	// OnSave observes completed writes and preserved files.
+	OnSave func(path string, existed, written bool)
 }
 
 // Do executes model template and output the result into the specified file path
@@ -82,7 +84,7 @@ func generateModel(ctx *Context) error {
 		}
 
 		output := filepath.Join(ctx.Output, fn+".go")
-		if err = util.With("model").Parse(text).GoFmt(true).SaveTo(map[string]any{
+		if err = util.With("model").Parse(text).GoFmt(true).OnSave(ctx.OnSave).SaveTo(map[string]any{
 			"Type":      stringx.From(t).Title(),
 			"lowerType": stringx.From(t).Untitle(),
 			"Cache":     ctx.Cache,
@@ -109,7 +111,7 @@ func generateCustomModel(ctx *Context) error {
 		}
 
 		output := filepath.Join(ctx.Output, fn+".go")
-		err = util.With("model").Parse(text).GoFmt(true).SaveTo(map[string]any{
+		err = util.With("model").Parse(text).GoFmt(true).OnSave(ctx.OnSave).SaveTo(map[string]any{
 			"Type":      stringx.From(t).Title(),
 			"lowerType": stringx.From(t).Untitle(),
 			"snakeType": stringx.From(t).ToSnake(),
@@ -137,7 +139,7 @@ func generateTypes(ctx *Context) error {
 		}
 
 		output := filepath.Join(ctx.Output, fn+".go")
-		if err = util.With("model").Parse(text).GoFmt(true).SaveTo(map[string]any{
+		if err = util.With("model").Parse(text).GoFmt(true).OnSave(ctx.OnSave).SaveTo(map[string]any{
 			"Type": stringx.From(t).Title(),
 		}, output, false); err != nil {
 			return err
@@ -155,5 +157,5 @@ func generateError(ctx *Context) error {
 
 	output := filepath.Join(ctx.Output, errorFile)
 
-	return util.With("error").Parse(text).GoFmt(true).SaveTo(ctx, output, false)
+	return util.With("error").Parse(text).GoFmt(true).OnSave(ctx.OnSave).SaveTo(ctx, output, false)
 }
