@@ -81,28 +81,7 @@ func TestModelDDLJSON(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "demo.sql"), []byte(ddl), 0644))
 	run := func(dir string, success bool) genreport.Report {
 		t.Helper()
-		cmd := exec.Command(os.Args[0], "-test.run=^TestModelCommandProcess$", "--", "mysql", "ddl", "--src", "demo.sql", "--dir", dir, "--home", home, "--json")
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOCTL_TEST_MODEL_PROCESS=1", "HOME="+home, "USERPROFILE="+home)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		data, err := cmd.Output()
-		require.Contains(t, stderr.String(), "DEFAULT")
-		if success {
-			require.NoError(t, err)
-		} else {
-			var exit *exec.ExitError
-			require.ErrorAs(t, err, &exit)
-			require.Equal(t, 1, exit.ExitCode())
-			require.NotContains(t, stderr.String(), "Usage:")
-		}
-		var result genreport.Report
-		require.NoError(t, json.Unmarshal(data, &result), string(data))
-		require.Equal(t, success, result.Success)
-		require.NotNil(t, result.Created)
-		require.NotNil(t, result.Regenerated)
-		require.NotNil(t, result.Preserved)
-		return result
+		return runModelJSON(t, root, home, success, "mysql", "ddl", "--src", "demo.sql", "--dir", dir)
 	}
 	fresh := run("out", true)
 	require.Equal(t, []string{"usersmodel.go", "usersmodel_gen.go", "vars.go"}, fresh.Created)
@@ -136,4 +115,76 @@ func TestModelDDLJSON(t *testing.T) {
 	require.Empty(t, partial.Regenerated)
 	require.Empty(t, partial.Preserved)
 	require.NoFileExists(t, filepath.Join(root, "partial", "vars.go"))
+}
+
+func runModelJSON(t *testing.T, root, home string, success bool, args ...string) genreport.Report {
+	t.Helper()
+	isDDL := args[0] == "mysql"
+	args = append([]string{"-test.run=^TestModelCommandProcess$", "--"}, args...)
+	cmd := exec.Command(os.Args[0], append(args, "--home", home, "--json")...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOCTL_TEST_MODEL_PROCESS=1", "HOME="+home, "USERPROFILE="+home)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
+	if isDDL {
+		require.Contains(t, stderr.String(), "DEFAULT")
+	} else {
+		require.Empty(t, stderr.String())
+	}
+	if success {
+		require.NoError(t, err)
+	} else {
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit)
+		require.Equal(t, 1, exit.ExitCode())
+		require.NotContains(t, stderr.String(), "Usage:")
+	}
+	var result genreport.Report
+	require.NoError(t, json.Unmarshal(data, &result), string(data))
+	require.Equal(t, success, result.Success)
+	require.NotNil(t, result.Created)
+	require.NotNil(t, result.Regenerated)
+	require.NotNil(t, result.Preserved)
+	return result
+}
+
+func TestModelMongoJSON(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	run := func(dir string, success bool) genreport.Report {
+		t.Helper()
+		return runModelJSON(t, root, home, success, "mongo", "-t", "User", "--style", "go_zero", "--dir", dir)
+	}
+	fresh := run("out", true)
+	require.Equal(t, []string{"error.go", "user_model.go", "user_model_gen.go", "user_types.go"}, fresh.Created)
+	require.Empty(t, fresh.Regenerated)
+	require.Empty(t, fresh.Preserved)
+	preserved := []string{"error.go", "user_model.go", "user_types.go"}
+	for _, name := range preserved {
+		require.NoError(t, os.WriteFile(filepath.Join(root, "out", name), []byte("// local"), 0644))
+	}
+	again := run("out", true)
+	require.Empty(t, again.Created)
+	require.Equal(t, []string{"user_model_gen.go"}, again.Regenerated)
+	require.Equal(t, preserved, again.Preserved)
+	for _, name := range preserved {
+		data, err := os.ReadFile(filepath.Join(root, "out", name))
+		require.NoError(t, err)
+		require.Equal(t, "// local", string(data))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "blocked", "error.go"), 0755))
+	blocked := run("blocked", false)
+	require.Contains(t, blocked.Error, "error.go")
+	require.Empty(t, blocked.Created)
+	require.Empty(t, blocked.Regenerated)
+	require.Empty(t, blocked.Preserved)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "mongo"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "mongo", "err.tpl"), []byte("{{"), 0644))
+	partial := run("partial", false)
+	require.Contains(t, partial.Error, "template parse error")
+	require.Equal(t, []string{"user_model.go", "user_model_gen.go", "user_types.go"}, partial.Created)
+	require.Empty(t, partial.Regenerated)
+	require.Empty(t, partial.Preserved)
+	require.NoFileExists(t, filepath.Join(root, "partial", "error.go"))
 }

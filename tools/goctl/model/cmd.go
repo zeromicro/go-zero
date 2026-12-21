@@ -61,6 +61,7 @@ func init() {
 		"ignore-columns", "i", []string{"create_at", "created_at", "create_time", "update_at", "updated_at", "update_time"})
 	pgCmd.PersistentFlags().StringVarPWithDefaultValue(&command.VarStringCachePrefix, "prefix", "p", "cache")
 
+	mongoCmdFlags.Bool("json", false, "")
 	mongoCmdFlags.StringSliceVarP(&mongo.VarStringSliceType, "type", "t")
 	mongoCmdFlags.BoolVarP(&mongo.VarBoolCache, "cache", "c")
 	mongoCmdFlags.StringVarP(&mongo.VarStringPrefix, "prefix", "p")

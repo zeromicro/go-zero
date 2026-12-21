@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
 	"github.com/zeromicro/go-zero/tools/goctl/model/internal/templates"
 	"github.com/zeromicro/go-zero/tools/goctl/model/mongo/generate"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
@@ -34,7 +35,20 @@ var (
 )
 
 // Action provides the entry for goctl mongo code generation.
-func Action(_ *cobra.Command, _ []string) error {
+func Action(cmd *cobra.Command, _ []string) error {
+	if cmd != nil {
+		if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+			report := genreport.New()
+			err := generateMongo(func(path string, existed, written bool) {
+				report.Record(filepath.Base(path), existed, written)
+			})
+			return report.Finish(cmd, err)
+		}
+	}
+	return generateMongo(nil)
+}
+
+func generateMongo(onSave func(string, bool, bool)) error {
 	tp := VarStringSliceType
 	c := VarBoolCache
 	p := VarStringPrefix
@@ -70,5 +84,6 @@ func Action(_ *cobra.Command, _ []string) error {
 		Easy:   easy,
 		Output: a,
 		Cfg:    cfg,
+		OnSave: onSave,
 	})
 }
