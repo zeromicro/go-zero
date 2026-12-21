@@ -42,16 +42,16 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4.39.6
+        uses: github/codeql-action/init@v4.39.7
         with:
           languages: go
           dependency-caching: true
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v4.39.6
+        uses: github/codeql-action/autobuild@v4.39.7
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4.39.6
+        uses: github/codeql-action/analyze@v4.39.7
         with:
           category: ${{ matrix.category }}
 
