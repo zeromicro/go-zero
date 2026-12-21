@@ -93,3 +93,28 @@ func TestDoFilenameCollision(t *testing.T) {
 		}
 	}
 }
+
+func TestDoOutputDirectoryConflict(t *testing.T) {
+	for _, name := range []string{"user_types.go", "user_model_gen.go", "user_model.go", "error.go"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0755))
+			sibling := filepath.Join(dir, "order_model_gen.go")
+			require.NoError(t, os.WriteFile(sibling, []byte("original"), 0644))
+
+			err := Do(&Context{
+				Types:  []string{"Order", "User"},
+				Output: dir,
+				Cfg:    &config.Config{NamingFormat: "go_zero"},
+			})
+			require.ErrorContains(t, err, name)
+			require.ErrorContains(t, err, "directory")
+			data, err := os.ReadFile(sibling)
+			require.NoError(t, err)
+			require.Equal(t, "original", string(data))
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 2)
+		})
+	}
+}

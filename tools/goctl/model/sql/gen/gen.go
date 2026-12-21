@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/model/internal/output"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/model"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/parser"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/template"
@@ -196,7 +197,7 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 			return fmt.Errorf("tables %q and %q generate the same file %q", prev, table, base+"_gen.go")
 		}
 		for _, name := range []string{base + "_gen.go", base + ".go"} {
-			if err := checkOutputPath(filepath.Join(dirAbs, name)); err != nil {
+			if err := output.CheckPath(filepath.Join(dirAbs, name)); err != nil {
 				return err
 			}
 		}
@@ -208,7 +209,7 @@ func (g *defaultGenerator) createFile(modelList map[string]*codeTuple) error {
 		return err
 	}
 	varsPath := filepath.Join(dirAbs, varFilename+".go")
-	if err := checkOutputPath(varsPath); err != nil {
+	if err := output.CheckPath(varsPath); err != nil {
 		return err
 	}
 
@@ -251,20 +252,6 @@ func (g *defaultGenerator) saveModel(name, code string, overwrite bool) error {
 	}
 	if g.onSave != nil {
 		g.onSave(path, existed, write)
-	}
-	return nil
-}
-
-func checkOutputPath(path string) error {
-	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return fmt.Errorf("model output %q is a directory", path)
 	}
 	return nil
 }
