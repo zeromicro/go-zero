@@ -65,6 +65,11 @@ func parseNameOriginal(ts []*parser.Table) (nameOriginals [][]string) {
 
 // Parse parses ddl into golang structure
 func Parse(filename, database string, strict bool) ([]*Table, error) {
+	return ParseWithWarnings(filename, database, strict, console.Warning)
+}
+
+// ParseWithWarnings sends DDL diagnostics to warn.
+func ParseWithWarnings(filename, database string, strict bool, warn func(string, ...any)) ([]*Table, error) {
 	p := parser.NewParser()
 	tables, err := p.From(filename)
 	if err != nil {
@@ -130,7 +135,7 @@ func Parse(filename, database string, strict bool) ([]*Table, error) {
 
 		delete(uniqueKeyMap, indexNameGen(primaryColumn, "idx"))
 		delete(uniqueKeyMap, indexNameGen(primaryColumn, "unique"))
-		primaryKey, fieldM, err := convertColumns(columns, primaryColumn, strict)
+		primaryKey, fieldM, err := convertColumns(columns, primaryColumn, strict, warn)
 		if err != nil {
 			return nil, err
 		}
@@ -157,7 +162,7 @@ func Parse(filename, database string, strict bool) ([]*Table, error) {
 			}
 		}
 
-		checkDuplicateUniqueIndex(uniqueIndex, e.Name)
+		checkDuplicateUniqueIndex(uniqueIndex, e.Name, warn)
 
 		list = append(list, &Table{
 			Name:        stringx.From(e.Name),
@@ -171,8 +176,7 @@ func Parse(filename, database string, strict bool) ([]*Table, error) {
 	return list, nil
 }
 
-func checkDuplicateUniqueIndex(uniqueIndex map[string][]*Field, tableName string) {
-	log := console.NewColorConsole()
+func checkDuplicateUniqueIndex(uniqueIndex map[string][]*Field, tableName string, warn func(string, ...any)) {
 	uniqueSet := collection.NewSet[string]()
 	for k, i := range uniqueIndex {
 		var list []string
@@ -182,7 +186,7 @@ func checkDuplicateUniqueIndex(uniqueIndex map[string][]*Field, tableName string
 
 		joinRet := strings.Join(list, ",")
 		if uniqueSet.Contains(joinRet) {
-			log.Warning("[checkDuplicateUniqueIndex]: table %s: duplicate unique index %s", tableName, joinRet)
+			warn("[checkDuplicateUniqueIndex]: table %s: duplicate unique index %s", tableName, joinRet)
 			delete(uniqueIndex, k)
 			continue
 		}
@@ -191,11 +195,10 @@ func checkDuplicateUniqueIndex(uniqueIndex map[string][]*Field, tableName string
 	}
 }
 
-func convertColumns(columns []*parser.Column, primaryColumn string, strict bool) (Primary, map[string]*Field, error) {
+func convertColumns(columns []*parser.Column, primaryColumn string, strict bool, warn func(string, ...any)) (Primary, map[string]*Field, error) {
 	var (
 		primaryKey Primary
 		fieldM     = make(map[string]*Field)
-		log        = console.NewColorConsole()
 	)
 
 	for _, column := range columns {
@@ -228,10 +231,10 @@ func convertColumns(columns []*parser.Column, primaryColumn string, strict bool)
 		if column.Constraint != nil {
 			if column.Name == primaryColumn {
 				if !column.Constraint.AutoIncrement && dataType == "int64" {
-					log.Warning("[convertColumns]: The primary key %q is recommended to add constraint `AUTO_INCREMENT`", column.Name)
+					warn("[convertColumns]: The primary key %q is recommended to add constraint `AUTO_INCREMENT`", column.Name)
 				}
 			} else if column.Constraint.NotNull && !column.Constraint.HasDefaultValue {
-				log.Warning("[convertColumns]: The column %q is recommended to add constraint `DEFAULT`", column.Name)
+				warn("[convertColumns]: The column %q is recommended to add constraint `DEFAULT`", column.Name)
 			}
 		}
 

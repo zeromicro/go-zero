@@ -22,6 +22,18 @@ func New() *Report {
 	return &Report{Created: []string{}, Regenerated: []string{}, Preserved: []string{}}
 }
 
+// Record classifies a completed operation by its relative output path.
+func (r *Report) Record(name string, existed, written bool) {
+	switch {
+	case !written:
+		r.Preserved = append(r.Preserved, name)
+	case existed:
+		r.Regenerated = append(r.Regenerated, name)
+	default:
+		r.Created = append(r.Created, name)
+	}
+}
+
 // Finish writes one JSON result and keeps generation errors visible to the caller.
 func (r *Report) Finish(cmd *cobra.Command, err error) error {
 	cmd.SilenceUsage = true
