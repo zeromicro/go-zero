@@ -132,7 +132,7 @@ goctl rpc protoc service.proto \
 - `regenerated` 列出重写的已有文件，即使内容没有变化也会列出。
 - `preserved` 列出跳过的已有文件，例如手动修改过的业务逻辑。
 
-生成成功时，`success` 为 true。生成失败时，命令以非零状态退出，返回 `success: false`、`error` 错误信息和失败前已完成的文件操作。已写入的文件不会回滚。
+生成成功时，`success` 为 true。生成失败时，命令以非零状态退出，返回 `success: false`、`error` 错误信息和失败前已完成的文件操作。已写入的文件不会回滚。如果 protoc 执行失败，goctl 不会新建 Go 模块或生成服务脚手架，但输出目录和 protoc 已写入的文件可能会保留。
 
 **参数说明：**
 

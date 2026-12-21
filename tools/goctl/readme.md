@@ -155,6 +155,25 @@ Use the same goctl version, local templates (`--home`), `--style`,
 as differences. The check requires an existing output directory and does
 not accept `--remote` or `--json`.
 
+### Verify a response change
+
+Suppose `GET /user` changes from `Reply` to `DetailedReply`, which adds a
+required `count` field. If the API still declares both types, the generated
+routes and types can stay identical. `--check` can pass even before
+regeneration while the endpoint still returns the old response.
+
+1. Run `goctl api inspect --api demo.api --json` before and after the edit.
+   Compare the route's `response` and locate its `handlerFile` and `logicFile`.
+2. Add a handler test that checks the JSON body. For a fixture with three
+   items, decode the response and check that `count` equals 3.
+   Confirm the test fails on the old code.
+3. Regenerate if needed. Review the preserved handler and logic either way.
+   Here, update the logic method to return `*types.DetailedReply` and set
+   `Count`. Rerun `--check` and `go test -count=1 ./service/...`.
+
+If the route switches to server-sent events, also check that each event ends
+with a blank line and the handler flushes the response.
+
 ## Report generated Go files
 
 ```sh
