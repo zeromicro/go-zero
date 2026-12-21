@@ -80,6 +80,11 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		return err
 	}
 
+	// Let protoc resolve imports and validate the schema before creating a module or scaffold.
+	if err := g.runProtoc(zctx); err != nil {
+		return err
+	}
+
 	var projectCtx *ctx.ProjectContext
 	if len(zctx.Module) > 0 {
 		projectCtx, err = ctx.PrepareWithModule(abs, zctx.Module)
@@ -95,19 +100,16 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		return err
 	}
 
+	if err := g.setPbDir(dirCtx, zctx); err != nil {
+		return err
+	}
+
 	if !zctx.ClientOnly {
 		err = g.GenEtc(dirCtx, proto, g.cfg)
 		if err != nil {
 			return err
 		}
-	}
 
-	err = g.GenPb(dirCtx, zctx)
-	if err != nil {
-		return err
-	}
-
-	if !zctx.ClientOnly {
 		err = g.GenConfig(dirCtx, proto, g.cfg)
 		if err != nil {
 			return err
