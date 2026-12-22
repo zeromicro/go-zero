@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -33,13 +35,15 @@ func TestCircuitBreaker_Allow(t *testing.T) {
 	})
 
 	t.Run("allow with ctx timeout", func(t *testing.T) {
-		b := NewBreaker()
-		assert.True(t, len(b.Name()) > 0)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
-		defer cancel()
-		time.Sleep(time.Millisecond)
-		_, err := b.AllowCtx(ctx)
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		synctest.Test(t, func(t *testing.T) {
+			b := NewBreaker()
+			assert.True(t, len(b.Name()) > 0)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
+			defer cancel()
+			<-ctx.Done()
+			_, err := b.AllowCtx(ctx)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+		})
 	})
 
 	t.Run("allow with ctx cancel", func(t *testing.T) {
@@ -76,15 +80,17 @@ func TestCircuitBreaker_Do(t *testing.T) {
 	})
 
 	t.Run("do with ctx timeout", func(t *testing.T) {
-		b := NewBreaker()
-		assert.True(t, len(b.Name()) > 0)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
-		defer cancel()
-		time.Sleep(time.Millisecond)
-		err := b.DoCtx(ctx, func() error {
-			return nil
+		synctest.Test(t, func(t *testing.T) {
+			b := NewBreaker()
+			assert.True(t, len(b.Name()) > 0)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
+			defer cancel()
+			<-ctx.Done()
+			err := b.DoCtx(ctx, func() error {
+				return nil
+			})
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
 		})
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
 	t.Run("do with ctx cancel", func(t *testing.T) {
@@ -128,17 +134,19 @@ func TestCircuitBreaker_DoWithAcceptable(t *testing.T) {
 	})
 
 	t.Run("doWithAcceptable with ctx timeout", func(t *testing.T) {
-		b := NewBreaker()
-		assert.True(t, len(b.Name()) > 0)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
-		defer cancel()
-		time.Sleep(time.Millisecond)
-		err := b.DoWithAcceptableCtx(ctx, func() error {
-			return nil
-		}, func(err error) bool {
-			return true
+		synctest.Test(t, func(t *testing.T) {
+			b := NewBreaker()
+			assert.True(t, len(b.Name()) > 0)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
+			defer cancel()
+			<-ctx.Done()
+			err := b.DoWithAcceptableCtx(ctx, func() error {
+				return nil
+			}, func(err error) bool {
+				return true
+			})
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
 		})
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
 	t.Run("doWithAcceptable with ctx cancel", func(t *testing.T) {
@@ -186,17 +194,19 @@ func TestCircuitBreaker_DoWithFallback(t *testing.T) {
 	})
 
 	t.Run("doWithFallback with ctx timeout", func(t *testing.T) {
-		b := NewBreaker()
-		assert.True(t, len(b.Name()) > 0)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
-		defer cancel()
-		time.Sleep(time.Millisecond)
-		err := b.DoWithFallbackCtx(ctx, func() error {
-			return nil
-		}, func(err error) error {
-			return err
+		synctest.Test(t, func(t *testing.T) {
+			b := NewBreaker()
+			assert.True(t, len(b.Name()) > 0)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
+			defer cancel()
+			<-ctx.Done()
+			err := b.DoWithFallbackCtx(ctx, func() error {
+				return nil
+			}, func(err error) error {
+				return err
+			})
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
 		})
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
 	t.Run("doWithFallback with ctx cancel", func(t *testing.T) {
@@ -248,19 +258,21 @@ func TestCircuitBreaker_DoWithFallbackAcceptable(t *testing.T) {
 	})
 
 	t.Run("doWithFallbackAcceptable with ctx timeout", func(t *testing.T) {
-		b := NewBreaker()
-		assert.True(t, len(b.Name()) > 0)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
-		defer cancel()
-		time.Sleep(time.Millisecond)
-		err := b.DoWithFallbackAcceptableCtx(ctx, func() error {
-			return nil
-		}, func(err error) error {
-			return err
-		}, func(err error) bool {
-			return true
+		synctest.Test(t, func(t *testing.T) {
+			b := NewBreaker()
+			assert.True(t, len(b.Name()) > 0)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Microsecond)
+			defer cancel()
+			<-ctx.Done()
+			err := b.DoWithFallbackAcceptableCtx(ctx, func() error {
+				return nil
+			}, func(err error) error {
+				return err
+			}, func(err error) bool {
+				return true
+			})
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
 		})
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 
 	t.Run("doWithFallbackAcceptable with ctx cancel", func(t *testing.T) {
@@ -346,6 +358,39 @@ func TestErrorWindow(t *testing.T) {
 	}
 }
 
+// Run with -race to detect unsynchronized access between add and String.
+func TestErrorWindowConcurrentAddAndString(t *testing.T) {
+	const iterations = 1000
+	var ew errorWindow
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < iterations; i++ {
+			ew.add(strconv.Itoa(i))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < iterations; i++ {
+			_ = ew.String()
+		}
+	}()
+	close(start)
+	wg.Wait()
+
+	reasons := strings.Split(ew.String(), "\n")
+	if assert.Len(t, reasons, numHistoryReasons) {
+		for i, reason := range reasons {
+			assert.True(t, strings.HasSuffix(reason, " "+strconv.Itoa(iterations-1-i)),
+				"unexpected reason at index %d: %q", i, reason)
+		}
+	}
+}
+
 func TestPromiseWithReason(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -381,7 +426,7 @@ func TestPromiseWithReason(t *testing.T) {
 
 func BenchmarkGoogleBreaker(b *testing.B) {
 	br := NewBreaker()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = br.Do(func() error {
 			return nil
 		})

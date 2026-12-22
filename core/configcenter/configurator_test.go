@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -113,38 +113,40 @@ func TestConfigCenter_Value(t *testing.T) {
 }
 
 func TestConfigCenter_AddListener(t *testing.T) {
-	mock := &mockSubscriber{}
-	mock.v = "1234"
-	c, err := NewConfigCenter[string](Config{
-		Type: "json",
-		Log:  true,
-	}, mock)
-	assert.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		mock := &mockSubscriber{}
+		mock.v = "1234"
+		c, err := NewConfigCenter[string](Config{
+			Type: "json",
+			Log:  true,
+		}, mock)
+		assert.NoError(t, err)
 
-	cc := c.(*configCenter[string])
-	var a, b int
-	var mutex sync.Mutex
-	cc.AddListener(func() {
+		cc := c.(*configCenter[string])
+		var a, b int
+		var mutex sync.Mutex
+		cc.AddListener(func() {
+			mutex.Lock()
+			a = 1
+			mutex.Unlock()
+		})
+		cc.AddListener(func() {
+			mutex.Lock()
+			b = 2
+			mutex.Unlock()
+		})
+
+		assert.Equal(t, 2, len(cc.listeners))
+
+		mock.change()
+
+		synctest.Wait()
+
 		mutex.Lock()
-		a = 1
+		assert.Equal(t, 1, a)
+		assert.Equal(t, 2, b)
 		mutex.Unlock()
 	})
-	cc.AddListener(func() {
-		mutex.Lock()
-		b = 2
-		mutex.Unlock()
-	})
-
-	assert.Equal(t, 2, len(cc.listeners))
-
-	mock.change()
-
-	time.Sleep(time.Millisecond * 100)
-
-	mutex.Lock()
-	assert.Equal(t, 1, a)
-	assert.Equal(t, 2, b)
-	mutex.Unlock()
 }
 
 func TestConfigCenter_genValue(t *testing.T) {

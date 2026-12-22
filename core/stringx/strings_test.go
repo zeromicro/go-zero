@@ -128,17 +128,15 @@ func TestFilter(t *testing.T) {
 
 func BenchmarkFilter(b *testing.B) {
 	b.Run("true", func(b *testing.B) {
-		b.ResetTimer()
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			Filter(`ab,cd,ef`, func(r rune) bool { return r == ',' })
 		}
 	})
 
 	b.Run("false", func(b *testing.B) {
-		b.ResetTimer()
 		b.ReportAllocs()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			Filter(`ab,cd,ef`, func(r rune) bool { return r == '!' })
 		}
 	})
@@ -511,6 +509,30 @@ func TestToCamelCase(t *testing.T) {
 		{
 			input:  "Hello World",
 			expect: "hello World",
+		},
+		{
+			input:  "Äpfel",
+			expect: "äpfel",
+		},
+		{
+			input:  "Éclair",
+			expect: "éclair",
+		},
+		{
+			input:  "Ωmega",
+			expect: "ωmega",
+		},
+		{
+			input:  "İst",
+			expect: "ist",
+		},
+		{
+			input:  "Ü",
+			expect: "ü",
+		},
+		{
+			input:  "äpfel",
+			expect: "äpfel",
 		},
 	}
 

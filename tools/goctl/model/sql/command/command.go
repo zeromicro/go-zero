@@ -2,6 +2,7 @@ package command
 
 import (
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -12,13 +13,13 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/postgres"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/internal/genreport"
+	"github.com/zeromicro/go-zero/tools/goctl/model/internal/templates"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/command/migrationnotes"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/gen"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/model"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/util"
-	file "github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/console"
-	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 var (
@@ -57,8 +58,21 @@ var (
 var errNotMatched = errors.New("sql not matched")
 
 // MysqlDDL generates model code from ddl
-func MysqlDDL(_ *cobra.Command, _ []string) error {
-	migrationnotes.BeforeCommands(VarStringDir, VarStringStyle)
+func MysqlDDL(cmd *cobra.Command, _ []string) error {
+	if cmd != nil {
+		if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+			report := genreport.New()
+			err := generateDDL(report, cmd.ErrOrStderr())
+			return report.Finish(cmd, err)
+		}
+	}
+	return generateDDL(nil, nil)
+}
+
+func generateDDL(report *genreport.Report, warnings io.Writer) error {
+	if report == nil {
+		migrationnotes.BeforeCommands(VarStringDir, VarStringStyle)
+	}
 	if VarBoolCache && len(VarStringCachePrefix) == 0 {
 		return errors.New("cache prefix is empty")
 	}
@@ -68,17 +82,8 @@ func MysqlDDL(_ *cobra.Command, _ []string) error {
 	idea := VarBoolIdea
 	style := VarStringStyle
 	database := VarStringDatabase
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 	cfg, err := config.NewConfig(style)
 	if err != nil {
@@ -86,6 +91,8 @@ func MysqlDDL(_ *cobra.Command, _ []string) error {
 	}
 
 	arg := ddlArg{
+		report:        report,
+		warnings:      warnings,
 		src:           src,
 		dir:           dir,
 		cfg:           cfg,
@@ -110,17 +117,8 @@ func MySqlDataSource(_ *cobra.Command, _ []string) error {
 	cache := VarBoolCache
 	idea := VarBoolIdea
 	style := VarStringStyle
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	tableValue := VarStringSliceTable
@@ -201,17 +199,8 @@ func PostgreSqlDataSource(_ *cobra.Command, _ []string) error {
 	idea := VarBoolIdea
 	style := VarStringStyle
 	schema := VarStringSchema
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := file.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := templates.Prepare(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	if len(schema) == 0 {
@@ -242,6 +231,8 @@ func PostgreSqlDataSource(_ *cobra.Command, _ []string) error {
 }
 
 type ddlArg struct {
+	report        *genreport.Report
+	warnings      io.Writer
 	src, dir      string
 	cfg           *config.Config
 	cache, idea   bool
@@ -267,20 +258,18 @@ func fromDDL(arg ddlArg) error {
 		return errNotMatched
 	}
 
-	generator, err := gen.NewDefaultGenerator(arg.prefix, arg.dir, arg.cfg,
-		gen.WithConsoleOption(log), gen.WithIgnoreColumns(arg.ignoreColumns))
+	opts := []gen.Option{gen.WithConsoleOption(log), gen.WithIgnoreColumns(arg.ignoreColumns)}
+	if arg.report != nil {
+		opts = append(opts, gen.WithDDLReport(func(path string, existed, written bool) {
+			arg.report.Record(filepath.Base(path), existed, written)
+		}, arg.warnings))
+	}
+	generator, err := gen.NewDefaultGenerator(arg.prefix, arg.dir, arg.cfg, opts...)
 	if err != nil {
 		return err
 	}
 
-	for _, file := range files {
-		err = generator.StartFromDDL(file, arg.cache, arg.strict, arg.database)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return generator.StartFromDDLFiles(files, arg.cache, arg.strict, arg.database)
 }
 
 type dataSourceArg struct {
@@ -296,13 +285,11 @@ type dataSourceArg struct {
 func fromMysqlDataSource(arg dataSourceArg) error {
 	log := console.NewConsole(arg.idea)
 	if len(arg.url) == 0 {
-		log.Error("%v", "expected data source of mysql, but nothing found")
-		return nil
+		return errors.New("expected data source of mysql, but nothing found")
 	}
 
 	if len(arg.tablePat) == 0 {
-		log.Error("%v", "expected table or table globbing patterns, but nothing found")
-		return nil
+		return errors.New("expected table or table globbing patterns, but nothing found")
 	}
 
 	dsn, err := mysql.ParseDSN(arg.url)
@@ -366,13 +353,11 @@ type pgDataSourceArg struct {
 func fromPostgreSqlDataSource(arg pgDataSourceArg) error {
 	log := console.NewConsole(arg.idea)
 	if len(arg.url) == 0 {
-		log.Error("%v", "expected data source of postgresql, but nothing found")
-		return nil
+		return errors.New("expected data source of postgresql, but nothing found")
 	}
 
 	if len(arg.tablePat) == 0 {
-		log.Error("%v", "expected table or table globbing patterns, but nothing found")
-		return nil
+		return errors.New("expected table or table globbing patterns, but nothing found")
 	}
 	db := postgres.New(arg.url)
 	im := model.NewPostgreSqlModel(db)

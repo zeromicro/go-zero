@@ -12,11 +12,24 @@ goctl model 为go-zero下的工具模块中的组件之一，目前支持识别m
 
     执行上述命令后即可快速生成CURD代码。
 
-    ```Plain Text
-    model
-    │   ├── error.go
-    │   └── usermodel.go
+    如需查看本次生成操作，可添加 `--json`。例如，首次为 `users` 表生成代码时执行以下命令。
+
+    ```sh
+    goctl model mysql ddl --src users.sql --dir ./model --json
     ```
+
+    ```json
+    {
+      "success": true,
+      "created": ["usersmodel.go", "usersmodel_gen.go", "vars.go"],
+      "regenerated": [],
+      "preserved": []
+    }
+    ```
+
+    路径相对于 `--dir`。再次执行时，即使文件内容相同，重写的 `usersmodel_gen.go` 也会列入 `regenerated`。保留的 `usersmodel.go` 和 `vars.go` 列入 `preserved`。
+
+    DDL 解析警告写入标准错误。生成失败时，命令以非零状态退出，标准输出中的 JSON 包含 `success: false`、`error` 和已完成的操作。已写入的文件不会回滚。
 
 * 通过datasource生成
 
@@ -293,7 +306,7 @@ OPTIONS:
 
 	```
 
-	示例用法请参考[用法](./example/generator.sh)
+	示例用法请参考[用法](./example/makefile)
   
 	> NOTE: goctl model mysql ddl/datasource 均新增了一个`--style`参数，用于标记文件命名风格。
 

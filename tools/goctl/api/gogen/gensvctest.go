@@ -12,14 +12,13 @@ import (
 //go:embed svc_test.tpl
 var svcTestTemplate string
 
-func genServiceContextTest(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genServiceContextTest(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	filename, err := format.FileNamingFormat(cfg.NamingFormat, contextFilename)
 	if err != nil {
 		return err
 	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          contextDir,
 		filename:        filename + "_test.go",
 		templateName:    "svcTestTemplate",

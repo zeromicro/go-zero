@@ -13,7 +13,33 @@ goctl rpc is the RPC service code generation module of the `goctl` scaffold. It 
 - **Google well-known types**: Automatic recognition of supported `google.protobuf.*` types with correct Go imports
 - **Client generation**: Auto-generated RPC client wrapper code
 
-## Prerequisites
+## Locate RPC methods before generation
+
+```bash
+cd example/05-multiple-services
+goctl rpc inspect multi.proto --multiple --style go_zero
+goctl rpc inspect multi.proto --multiple --style go_zero --json
+```
+
+The table lists each service and method with its expected logic, server and
+client files relative to `--zrpc_out`. In this example, look for `SearchService.Search`
+in `internal/logic/searchservice/search_logic.go`.
+
+Use the same `--style`, `--multiple`, `-I`, and client options as generation.
+Use `--multiple` for a file with more than one service. With `--client-only`,
+only client paths appear. With `--client=false`, client paths are omitted.
+
+JSON includes the absolute source path and a `services` array. Each service
+lists its files and methods. Each method includes its declaration line,
+declared request and response types, streaming directions and logic path
+when enabled. Parse errors and filename collisions produce a JSON `error`
+and exit status 1.
+
+Inspection runs without protoc and writes no project files. It predicts paths
+without checking existing code. The parser can skip unresolved imports, so
+successful inspection does not guarantee that the proto compiles.
+
+## Prerequisites for generation
 
 ```bash
 # Install protoc plugins
@@ -73,6 +99,21 @@ goctl rpc protoc user.proto \
 
 ---
 
+### Generate only the RPC client
+
+For an API gateway or another project that only calls an RPC service, use `--client-only`:
+
+```bash
+goctl rpc protoc user.proto \
+  --go_out=output --go-grpc_out=output --zrpc_out=output \
+  --go_opt=module=example.com/demo --go-grpc_opt=module=example.com/demo \
+  --module=example.com/demo --client-only -I .
+```
+
+This keeps the protoc-generated `.pb.go` and `_grpc.pb.go` files and the go-zero client wrapper, without creating the server skeleton's `etc`, `internal`, service entry point, or server implementation files. Existing server files are left untouched. An existing Go module is reused; standalone output still creates `go.mod` as usual.
+
+`--multiple`, external proto imports, and protoc output options remain available. Omitting `--client-only` keeps full-service generation unchanged, while `--client=false` still disables the client wrapper. Combining `--client-only` with `--client=false` fails before output files are created. This option is only available for `goctl rpc protoc`.
+
 ## Command Reference
 
 ### `goctl rpc protoc`
@@ -111,10 +152,19 @@ goctl rpc protoc service.proto \
   --module=example.com/demo -I .
 ```
 
+Add `--json` to any example above to print one JSON object instead of progress messages, even with `--verbose`. Paths are sorted and relative to `--zrpc_out`. The report covers goctl service files, including YAML, and excludes module setup and protoc plugin outputs.
+
+- `created` lists new files.
+- `regenerated` lists existing files rewritten even when the bytes stayed the same.
+- `preserved` lists existing files deliberately skipped, such as edited logic.
+
+On success, `success` is true. If generation fails, the command exits nonzero and returns `success: false`, an `error` string and the operations completed before failure. Files already written remain on disk. A failed protoc command leaves no new Go module or service scaffold. Output directories and any files written by protoc itself may remain.
+
 **Flags:**
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
+| `--json` | | bool | `false` | Report goctl file operations as JSON |
 | `--zrpc_out` | | string | **required** | Output directory for zRPC service code |
 | `--go_out` | | string | **required** | Output directory for protoc Go code |
 | `--go-grpc_out` | | string | **required** | Output directory for protoc gRPC code |
@@ -123,6 +173,7 @@ goctl rpc protoc service.proto \
 | `--proto_path` | `-I` | string[] | | Proto import search directories (repeatable) |
 | `--multiple` | `-m` | bool | `false` | Multiple services mode |
 | `--client` | `-c` | bool | `true` | Generate RPC client code |
+| `--client-only` | | bool | `false` | Generate protobuf files and the RPC client, without a server skeleton |
 | `--style` | | string | `gozero` | File naming style |
 | `--module` | | string | | Custom Go module name |
 | `--name-from-filename` | | bool | `false` | Use filename instead of package name for service naming |

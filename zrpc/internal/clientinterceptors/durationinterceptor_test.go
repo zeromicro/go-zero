@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -77,14 +78,16 @@ func TestDurationInterceptorWithSlowThreshold(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cc := new(grpc.ClientConn)
-			err := DurationInterceptor(context.Background(), "/foo", nil, nil, cc,
-				func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
-					opts ...grpc.CallOption) error {
-					time.Sleep(time.Millisecond * 10)
-					return test.err
-				})
-			assert.Equal(t, test.err, err)
+			synctest.Test(t, func(t *testing.T) {
+				cc := new(grpc.ClientConn)
+				err := DurationInterceptor(context.Background(), "/foo", nil, nil, cc,
+					func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+						opts ...grpc.CallOption) error {
+						time.Sleep(time.Millisecond * 10)
+						return test.err
+					})
+				assert.Equal(t, test.err, err)
+			})
 		})
 	}
 
@@ -95,14 +98,16 @@ func TestDurationInterceptorWithSlowThreshold(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cc := new(grpc.ClientConn)
-			err := DurationInterceptor(context.Background(), "/foo", nil, nil, cc,
-				func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
-					opts ...grpc.CallOption) error {
-					time.Sleep(time.Millisecond * 10)
-					return test.err
-				})
-			assert.Equal(t, test.err, err)
+			synctest.Test(t, func(t *testing.T) {
+				cc := new(grpc.ClientConn)
+				err := DurationInterceptor(context.Background(), "/foo", nil, nil, cc,
+					func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+						opts ...grpc.CallOption) error {
+						time.Sleep(time.Millisecond * 10)
+						return test.err
+					})
+				assert.Equal(t, test.err, err)
+			})
 		})
 	}
 }

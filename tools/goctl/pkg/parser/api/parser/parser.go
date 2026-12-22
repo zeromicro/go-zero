@@ -1,11 +1,12 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
-	"log"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/ast"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/scanner"
@@ -39,11 +40,20 @@ type Parser struct {
 func New(filename string, src interface{}) *Parser {
 	abs, err := filepath.Abs(filename)
 	if err != nil {
-		log.Fatalln(err)
+		return &Parser{errors: []error{err}}
 	}
 
+	sc, err := scanner.NewScanner(abs, src)
+	if err != nil {
+		issue := &token.Diagnostic{
+			Pos:     token.Position{Filename: abs},
+			Code:    "input",
+			Message: err.Error(),
+		}
+		return &Parser{errors: []error{issue}}
+	}
 	p := &Parser{
-		s:    scanner.MustNewScanner(abs, src),
+		s:    sc,
 		api:  &ast.AST{Filename: abs},
 		node: make(map[token.Token]*ast.TokenNode),
 	}
@@ -53,7 +63,7 @@ func New(filename string, src interface{}) *Parser {
 
 // Parse parses the api file.
 func (p *Parser) Parse() *ast.AST {
-	if !p.init() {
+	if p.s == nil || !p.init() {
 		return nil
 	}
 
@@ -93,7 +103,11 @@ func (p *Parser) parseStmt() ast.Stmt {
 	case token.AT_SERVER:
 		return p.parseService()
 	default:
-		p.errors = append(p.errors, fmt.Errorf("%s unexpected token '%s'", p.curTok.Position.String(), p.peekTok.Text))
+		p.errors = append(p.errors, &token.Diagnostic{
+			Pos:     p.curTok.Position,
+			Code:    "syntax",
+			Message: fmt.Sprintf("%s unexpected token '%s'", p.curTok.Position, p.peekTok.Text),
+		})
 		return nil
 	}
 }
@@ -1172,12 +1186,12 @@ func (p *Parser) parseAtServerKVExpression() *ast.KVExpr {
 
 		slashTok := p.curTok
 		var pathText = slashTok.Text
-		if !p.advanceIfPeekTokenIs(token.IDENT) {
+		if !p.advanceIfPeekTokenIs(token.IDENT, token.SUB) {
 			return nil
 		}
 
 		pathText += p.curTok.Text
-		if p.peekTokenIs(token.SUB) { //  parse abc-efg format
+		for p.peekTokenIs(token.SUB) && p.curTokenIs(token.IDENT) { //  parse abc-efg format
 			if !p.nextToken() {
 				return nil
 			}
@@ -1285,12 +1299,6 @@ func (p *Parser) parseAtServerKVExpression() *ast.KVExpr {
 					break
 				}
 			}
-
-			valueTok.Type = token.PATH
-			node := ast.NewTokenNode(valueTok)
-			node.SetLeadingCommentGroup(leadingCommentGroup)
-			expr.Value = node
-			return expr
 		}
 	}
 
@@ -1303,12 +1311,21 @@ func (p *Parser) parseAtServerKVExpression() *ast.KVExpr {
 			slashTok := p.curTok
 			var pathText = valueTok.Text
 			pathText += slashTok.Text
-			if !p.advanceIfPeekTokenIs(token.IDENT) {
+			// Allow a trailing slash at the end of an @server path value.
+			if p.peekTok.Line() > p.curTok.Line() || p.peekTokenIs(token.RPAREN) {
+				valueTok = token.Token{
+					Text:     pathText,
+					Position: valueTok.Position,
+				}
+				leadingCommentGroup = p.curTokenNode().LeadingCommentGroup
+				break
+			}
+			if !p.advanceIfPeekTokenIs(token.IDENT, token.SUB) {
 				return nil
 			}
 
 			pathText += p.curTok.Text
-			if p.peekTokenIs(token.SUB) { //  parse abc-efg format
+			for p.peekTokenIs(token.SUB) && p.curTokenIs(token.IDENT) { //  parse abc-efg format
 				if !p.nextToken() {
 					return nil
 				}
@@ -1470,41 +1487,15 @@ func (p *Parser) peekTokenIsNot(expected ...interface{}) bool {
 }
 
 func (p *Parser) notExpectPeekToken(expected ...interface{}) bool {
-	if !p.peekTokenIsNot(expected...) {
-		return false
-	}
+	return !p.expectPeekToken(expected...)
+}
 
-	var expectedString []string
-	for _, v := range expected {
-		expectedString = append(expectedString, fmt.Sprintf("'%s'", v))
+func expectedError(pos token.Position, expected []string, got string) error {
+	return &token.Diagnostic{
+		Pos:     pos,
+		Code:    "syntax",
+		Message: fmt.Sprintf("%s syntax error: expected %s, got '%s'", pos, strings.Join(expected, " | "), got),
 	}
-
-	var got string
-	if p.peekTok.Type == token.ILLEGAL {
-		got = p.peekTok.Text
-	} else {
-		got = p.peekTok.Type.String()
-	}
-
-	var err error
-	if p.peekTok.Type == token.EOF {
-		position := p.curTok.Position
-		position.Column = position.Column + len(p.curTok.Text)
-		err = fmt.Errorf(
-			"%s syntax error: expected %s, got '%s'",
-			position,
-			strings.Join(expectedString, " | "),
-			got)
-	} else {
-		err = fmt.Errorf(
-			"%s syntax error: expected %s, got '%s'",
-			p.peekTok.Position,
-			strings.Join(expectedString, " | "),
-			got)
-	}
-	p.errors = append(p.errors, err)
-
-	return true
 }
 
 func (p *Parser) notExpectPeekTokenGotComment(actual *ast.CommentStmt, expected ...interface{}) bool {
@@ -1523,12 +1514,7 @@ func (p *Parser) notExpectPeekTokenGotComment(actual *ast.CommentStmt, expected 
 	}
 
 	got := actual.Comment.Type.String()
-	p.errors = append(p.errors, fmt.Errorf(
-		"%s syntax error: expected %s, got '%s'",
-		p.peekTok.Position,
-		strings.Join(expectedString, " | "),
-		got))
-
+	p.errors = append(p.errors, expectedError(p.peekTok.Position, expectedString, got))
 	return true
 }
 
@@ -1549,24 +1535,12 @@ func (p *Parser) expectPeekToken(expected ...interface{}) bool {
 		got = p.peekTok.Type.String()
 	}
 
-	var err error
+	pos := p.peekTok.Position
 	if p.peekTok.Type == token.EOF {
-		position := p.curTok.Position
-		position.Column = position.Column + len(p.curTok.Text)
-		err = fmt.Errorf(
-			"%s syntax error: expected %s, got '%s'",
-			position,
-			strings.Join(expectedString, " | "),
-			got)
-	} else {
-		err = fmt.Errorf(
-			"%s syntax error: expected %s, got '%s'",
-			p.peekTok.Position,
-			strings.Join(expectedString, " | "),
-			got)
+		pos = p.curTok.Position
+		pos.Column += utf8.RuneCountInString(p.curTok.Text)
 	}
-	p.errors = append(p.errors, err)
-
+	p.errors = append(p.errors, expectedError(pos, expectedString, got))
 	return false
 }
 
@@ -1576,11 +1550,7 @@ func (p *Parser) expectIdentError(tok token.Token, expected ...interface{}) {
 		expectedString = append(expectedString, fmt.Sprintf("'%s'", v))
 	}
 
-	p.errors = append(p.errors, fmt.Errorf(
-		"%s syntax error: expected %s, got '%s'",
-		tok.Position,
-		strings.Join(expectedString, " | "),
-		tok.Type.String()))
+	p.errors = append(p.errors, expectedError(tok.Position, expectedString, tok.Type.String()))
 }
 
 func (p *Parser) init() bool {
@@ -1667,16 +1637,7 @@ func isNil(v interface{}) bool {
 
 // CheckErrors check parser errors.
 func (p *Parser) CheckErrors() error {
-	if len(p.errors) == 0 {
-		return nil
-	}
-
-	var errors []string
-	for _, e := range p.errors {
-		errors = append(errors, e.Error())
-	}
-
-	return fmt.Errorf("%s", strings.Join(errors, "\n"))
+	return errors.Join(p.errors...)
 }
 
 func (p *Parser) appendStmt(stmt ...ast.Stmt) {
@@ -1693,7 +1654,7 @@ func (p *Parser) hasNoErrors() bool {
 // ParseForUintTest parse the source code for unit test.
 func (p *Parser) ParseForUintTest() *ast.AST {
 	api := &ast.AST{}
-	if !p.init() {
+	if p.s == nil || !p.init() {
 		return nil
 	}
 

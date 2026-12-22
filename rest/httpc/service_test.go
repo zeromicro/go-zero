@@ -280,10 +280,9 @@ func TestAcceptable_RealNetworkTimeout(t *testing.T) {
 
 	service := NewServiceWithClient("test", client)
 
-	// Create a server that delays response
+	// Keep the request pending until the client cancels it.
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(100 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
+		<-r.Context().Done()
 	}))
 	defer svr.Close()
 

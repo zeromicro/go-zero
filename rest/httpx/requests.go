@@ -15,12 +15,11 @@ import (
 )
 
 const (
-	formKey           = "form"
-	pathKey           = "path"
-	maxMemory         = 32 << 20 // 32MB
-	maxBodyLen        = 8 << 20  // 8MB
-	separator         = ";"
-	tokensInAttribute = 2
+	formKey    = "form"
+	pathKey    = "path"
+	maxMemory  = 32 << 20 // 32MB
+	maxBodyLen = 8 << 20  // 8MB
+	separator  = ";"
 )
 
 var (
@@ -94,20 +93,10 @@ func ParseForm(r *http.Request, v any) error {
 // ParseHeader parses the request header and returns a map.
 func ParseHeader(headerValue string) map[string]string {
 	ret := make(map[string]string)
-	fields := strings.Split(headerValue, separator)
-
-	for _, field := range fields {
-		field = strings.TrimSpace(field)
-		if len(field) == 0 {
-			continue
+	for field := range strings.SplitSeq(headerValue, separator) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(field), "="); ok {
+			ret[key] = value
 		}
-
-		kv := strings.SplitN(field, "=", tokensInAttribute)
-		if len(kv) != tokensInAttribute {
-			continue
-		}
-
-		ret[kv[0]] = kv[1]
 	}
 
 	return ret
@@ -151,5 +140,5 @@ func getValidator() Validator {
 }
 
 func withJsonBody(r *http.Request) bool {
-	return r.ContentLength > 0 && strings.Contains(r.Header.Get(header.ContentType), header.ApplicationJson)
+	return r.ContentLength > 0 && strings.Contains(strings.ToLower(r.Header.Get(header.ContentType)), header.ApplicationJson)
 }

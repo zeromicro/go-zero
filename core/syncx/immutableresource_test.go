@@ -5,7 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -50,7 +50,6 @@ func TestImmutableResourceError(t *testing.T) {
 	assert.Equal(t, 1, count)
 
 	r.refreshInterval = 0
-	time.Sleep(time.Millisecond)
 	res, err = r.Get()
 	assert.Nil(t, res)
 	assert.NotNil(t, err)
@@ -64,11 +63,11 @@ func TestImmutableResourceError(t *testing.T) {
 func TestImmutableResourceConcurrent(t *testing.T) {
 	const message = "hello"
 	var count int32
-	ready := make(chan struct{})
+	var ready sync.WaitGroup
+	release := make(chan struct{})
 	r := NewImmutableResource(func() (any, error) {
 		atomic.AddInt32(&count, 1)
-		close(ready)                      // signal that fetch started
-		time.Sleep(10 * time.Millisecond) // simulate slow fetch
+		<-release
 		return message, nil
 	})
 
@@ -77,18 +76,21 @@ func TestImmutableResourceConcurrent(t *testing.T) {
 	results := make([]any, goroutines)
 	errs := make([]error, goroutines)
 
+	ready.Add(goroutines)
 	wg.Add(goroutines)
 	for i := 0; i < goroutines; i++ {
 		go func(idx int) {
 			defer wg.Done()
+			ready.Done()
 			res, err := r.Get()
 			results[idx] = res
 			errs[idx] = err
 		}(i)
 	}
 
-	// wait for fetch to start
-	<-ready
+	// Keep the fetch pending until all callers have started.
+	ready.Wait()
+	close(release)
 
 	wg.Wait()
 
@@ -121,4 +123,36 @@ func TestImmutableResourceErrorRefreshAlways(t *testing.T) {
 	assert.NotNil(t, err)
 	assert.Equal(t, "any", err.Error())
 	assert.Equal(t, 2, count)
+}
+
+func TestImmutableResourceErrorRefreshWithoutClockAdvance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var count int
+		fetchErr := errors.New("fetch failed")
+		r := NewImmutableResource(func() (any, error) {
+			count++
+			if count == 1 {
+				return nil, fetchErr
+			}
+
+			return "hello", nil
+		}, WithRefreshIntervalOnFailure(0))
+
+		res, err := r.Get()
+		assert.Nil(t, res)
+		assert.ErrorIs(t, err, fetchErr)
+		assert.Equal(t, 1, count)
+
+		// The synctest clock stays fixed between calls, reproducing identical clock readings.
+		res, err = r.Get()
+		assert.NoError(t, err)
+		assert.Equal(t, "hello", res)
+		assert.Equal(t, 2, count)
+
+		// A successful fetch stays cached even with a zero refresh interval.
+		res, err = r.Get()
+		assert.NoError(t, err)
+		assert.Equal(t, "hello", res)
+		assert.Equal(t, 2, count)
+	})
 }

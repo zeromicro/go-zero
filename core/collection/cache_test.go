@@ -6,9 +6,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/zeromicro/go-zero/core/mathx"
 )
 
 var errDummy = errors.New("dummy")
@@ -26,6 +29,40 @@ func TestCacheSet(t *testing.T) {
 	value, ok = cache.Get("second")
 	assert.True(t, ok)
 	assert.Equal(t, "second element", value)
+}
+
+func TestCacheSetWithExpireSoon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// NewCache starts a permanent stats loop that cannot exit the synctest bubble.
+		cache := &Cache{
+			data:           make(map[string]any),
+			expire:         time.Minute,
+			lruCache:       emptyLruCache,
+			unstableExpiry: mathx.NewUnstable(expiryDeviation),
+			stats:          &cacheStat{},
+		}
+		tw, err := NewTimingWheel(time.Second, slots, func(k, v any) {
+			cache.Del(k.(string))
+		})
+		require.NoError(t, err)
+		defer tw.Stop()
+		cache.timingWheel = tw
+
+		cache.Set("key", "old")
+		cache.SetWithExpire("key", "new", 500*time.Millisecond)
+
+		// A sub-second update must keep the new value until the first tick.
+		time.Sleep(time.Second - time.Nanosecond)
+		synctest.Wait()
+		value, ok := cache.Get("key")
+		require.True(t, ok)
+		require.Equal(t, "new", value)
+
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		_, ok = cache.Get("key")
+		assert.False(t, ok)
+	})
 }
 
 func TestCacheDel(t *testing.T) {
@@ -46,29 +83,36 @@ func TestCacheDel(t *testing.T) {
 func TestCacheTake(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
+	defer cache.timingWheel.Stop()
 
-	var count int32
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			cache.Take("first", func() (any, error) {
-				atomic.AddInt32(&count, 1)
-				time.Sleep(time.Millisecond * 100)
-				return "first element", nil
-			})
-			wg.Done()
-		}()
-	}
-	wg.Wait()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var count int32
+		var wg sync.WaitGroup
+		for i := 0; i < 100; i++ {
+			wg.Add(1)
+			go func() {
+				cache.Take("first", func() (any, error) {
+					atomic.AddInt32(&count, 1)
+					<-release
+					return "first element", nil
+				})
+				wg.Done()
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		wg.Wait()
 
-	assert.Equal(t, 1, cache.size())
-	assert.Equal(t, int32(1), atomic.LoadInt32(&count))
+		assert.Equal(t, 1, cache.size())
+		assert.Equal(t, int32(1), atomic.LoadInt32(&count))
+	})
 }
 
 func TestCacheTakeExists(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
+	defer cache.timingWheel.Stop()
 
 	var count int32
 	var wg sync.WaitGroup
@@ -78,7 +122,6 @@ func TestCacheTakeExists(t *testing.T) {
 			cache.Set("first", "first element")
 			cache.Take("first", func() (any, error) {
 				atomic.AddInt32(&count, 1)
-				time.Sleep(time.Millisecond * 100)
 				return "first element", nil
 			})
 			wg.Done()
@@ -93,25 +136,31 @@ func TestCacheTakeExists(t *testing.T) {
 func TestCacheTakeError(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
+	defer cache.timingWheel.Stop()
 
-	var count int32
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			_, err := cache.Take("first", func() (any, error) {
-				atomic.AddInt32(&count, 1)
-				time.Sleep(time.Millisecond * 100)
-				return "", errDummy
-			})
-			assert.Equal(t, errDummy, err)
-			wg.Done()
-		}()
-	}
-	wg.Wait()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var count int32
+		var wg sync.WaitGroup
+		for i := 0; i < 100; i++ {
+			wg.Add(1)
+			go func() {
+				_, err := cache.Take("first", func() (any, error) {
+					atomic.AddInt32(&count, 1)
+					<-release
+					return "", errDummy
+				})
+				assert.Equal(t, errDummy, err)
+				wg.Done()
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		wg.Wait()
 
-	assert.Equal(t, 0, cache.size())
-	assert.Equal(t, int32(1), atomic.LoadInt32(&count))
+		assert.Equal(t, 0, cache.size())
+		assert.Equal(t, int32(1), atomic.LoadInt32(&count))
+	})
 }
 
 func TestCacheWithLruEvicts(t *testing.T) {
@@ -161,29 +210,109 @@ func TestCacheWithLruEvicted(t *testing.T) {
 	assert.Equal(t, "second element", value)
 }
 
+func TestKeyLruRemove(t *testing.T) {
+	tests := []struct {
+		name      string
+		keys      []string
+		removeKey string
+		want      []string
+		wantEvict []string
+	}{
+		{
+			name:      "remove existing key",
+			keys:      []string{"first", "second", "third"},
+			removeKey: "second",
+			want:      []string{"first", "third"},
+			wantEvict: []string{"second"},
+		},
+		{
+			name:      "remove missing key",
+			keys:      []string{"first", "second"},
+			removeKey: "not-exists",
+			want:      []string{"first", "second"},
+		},
+		{
+			name:      "remove the only key",
+			keys:      []string{"only"},
+			removeKey: "only",
+			wantEvict: []string{"only"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var evicted []string
+			lru := newKeyLru(len(test.keys), func(key string) {
+				evicted = append(evicted, key)
+			})
+
+			for _, key := range test.keys {
+				lru.add(key)
+			}
+
+			lru.remove(test.removeKey)
+
+			assert.Equal(t, len(test.want), lru.evicts.Len())
+			assert.Equal(t, len(test.want), len(lru.elements))
+			assert.Equal(t, test.wantEvict, evicted)
+			for _, key := range test.want {
+				_, ok := lru.elements[key]
+				assert.True(t, ok, "key %q should still be tracked by lru", key)
+			}
+		})
+	}
+}
+
+func TestCacheWithLruDel(t *testing.T) {
+	cache, err := NewCache(time.Minute, WithLimit(3))
+	assert.Nil(t, err)
+
+	cache.Set("first", "first element")
+	cache.Set("second", "second element")
+	cache.Set("third", "third element")
+
+	cache.Del("second")
+
+	_, ok := cache.Get("second")
+	assert.False(t, ok)
+	_, ok = cache.Get("first")
+	assert.True(t, ok)
+	_, ok = cache.Get("third")
+	assert.True(t, ok)
+
+	klru, ok := cache.lruCache.(*keyLru)
+	assert.True(t, ok)
+	assert.Equal(t, 2, klru.evicts.Len())
+	assert.Equal(t, 2, len(klru.elements))
+	_, ok = klru.elements["second"]
+	assert.False(t, ok)
+}
+
 func BenchmarkCache(b *testing.B) {
-	cache, err := NewCache(time.Second*5, WithLimit(100000))
+	const size = 10000
+	cache, err := NewCache(time.Hour, WithLimit(size))
 	if err != nil {
 		b.Fatal(err)
 	}
+	b.Cleanup(cache.timingWheel.Stop)
 
-	for i := 0; i < 10000; i++ {
-		for j := 0; j < 10; j++ {
-			index := strconv.Itoa(i*10000 + j)
-			cache.Set("key:"+index, "value:"+index)
-		}
+	keys := make([]string, size)
+	for i := range keys {
+		keys[i] = "key:" + strconv.Itoa(i)
+		cache.Set(keys[i], i)
 	}
 
-	time.Sleep(time.Second * 5)
-
+	// Measure one cache hit per iteration, updating every hundredth entry.
+	b.ReportAllocs()
+	b.ResetTimer()
 	b.RunParallel(func(pb *testing.PB) {
+		i := 0
 		for pb.Next() {
-			for i := 0; i < b.N; i++ {
-				index := strconv.Itoa(i % 10000)
-				cache.Get("key:" + index)
-				if i%100 == 0 {
-					cache.Set("key1:"+index, "value1:"+index)
-				}
+			key := keys[i%size]
+			cache.Get(key)
+			i++
+			if i%100 == 0 {
+				cache.Set(key, i)
 			}
 		}
 	})

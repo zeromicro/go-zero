@@ -13,7 +13,7 @@ func TestRefreshCpu(t *testing.T) {
 }
 
 func BenchmarkRefreshCpu(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		RefreshCpu()
 	}
 }

@@ -1,7 +1,6 @@
 package util
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,8 +9,24 @@ import (
 
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
+	goctlutil "github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
+
+// PrepareTemplates selects API templates before any project files are created.
+func PrepareTemplates(home, remote, branch string) error {
+	if remote != "" {
+		repo, err := goctlutil.CloneIntoGitHome(remote, branch)
+		if err != nil {
+			return fmt.Errorf("clone API templates: %w", err)
+		}
+		home = repo
+	}
+	if home != "" {
+		pathx.RegisterGoctlHome(home)
+	}
+	return nil
+}
 
 // MaybeCreateFile creates file if not exists
 func MaybeCreateFile(dir, subdir, file string) (fp *os.File, created bool, err error) {
@@ -29,7 +44,7 @@ func MaybeCreateFile(dir, subdir, file string) (fp *os.File, created bool, err e
 
 // WrapErr wraps an error with message
 func WrapErr(err error, message string) error {
-	return errors.New(message + ", " + err.Error())
+	return fmt.Errorf("%s, %s", message, err.Error())
 }
 
 // Copy calls io.Copy if the source file and destination file exists

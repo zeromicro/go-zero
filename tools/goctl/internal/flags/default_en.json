@@ -26,6 +26,7 @@
       "format": {
         "short": "Format api files",
         "dir": "{{.goctl.api.dir}}",
+        "check": "List files that need formatting and exit 1 without writing changes",
         "iu": "Ignore update",
         "stdin": "Use stdin to input api doc content, press \"ctrl + d\" to send EOF",
         "declare": "Use to skip check api types already declare, deprecated if goctl version >= 1.8.3"
@@ -39,7 +40,16 @@
         "branch": "{{.global.branch}}",
         "style": "{{.global.style}}",
         "test": "Generate test files",
+        "check": "List missing or outdated files and exit 1 without writing changes",
+        "json": "Report created, regenerated and preserved scaffold files as JSON",
         "type-group": "Generate type group files"
+      },
+      "inspect": {
+        "short": "List API routes and expected Go handler and logic files without generating code",
+        "api": "{{.goctl.api.api}}",
+        "style": "{{.global.style}}",
+        "json": "Print route details as JSON",
+        "types": "Include declared fields and JSON tags in --json output"
       },
       "new": {
         "short": "Fast create api service",
@@ -52,6 +62,7 @@
       },
       "validate": {
         "short": "Validate api file",
+        "json": "Print validation diagnostics as JSON",
         "api": "{{.goctl.api.api}}"
       },
       "kt": {
@@ -79,7 +90,8 @@
         "dir": "{{.goctl.api.dir}}",
         "api": "{{.goctl.api.api}}",
         "filename": "The generated swagger file name without the extension",
-        "yaml": "Generate swagger yaml file, default to json"
+        "yaml": "Generate swagger yaml file, default to json",
+        "no-x-date": "Omit the x-date generation timestamp from the swagger file"
       }
     },
     "bug": {
@@ -175,6 +187,7 @@
         },
         "ddl": {
           "short": "Generate mysql model from ddl",
+          "json": "Report created, regenerated and preserved model files as JSON",
           "src": "The path or path globbing patterns of the ddl",
           "dir": "{{.goctl.model.dir}}",
           "style": "{{.global.style}}",
@@ -205,6 +218,7 @@
       },
       "mongo": {
         "short": "Generate mongo model",
+        "json": "Report created, regenerated and preserved model files as JSON",
         "type": "Specified model type name",
         "cache": "Generate code with cache [optional]",
         "prefix": "Generate code with cache prefix [optional]",
@@ -249,8 +263,19 @@
         "remote": "{{.global.remote}}",
         "branch": "{{.global.branch}}"
       },
+      "inspect": {
+        "short": "List RPC methods and expected Go files without generating code",
+        "example": "goctl rpc inspect service.proto --multiple --json",
+        "json": "Print method details as JSON",
+        "multiple": "Group files by service and allow multiple services",
+        "style": "{{.global.style}}",
+        "client": "Include client files",
+        "client-only": "Show only client files",
+        "proto_path": "Directory to search for imported proto files"
+      },
       "protoc": {
         "short": "Generate grpc code",
+        "json": "Report created, regenerated and preserved goctl files as JSON",
         "example": "goctl rpc protoc xx.proto --go_out=./pb --go-grpc_out=./pb --zrpc_out=.",
         "multiple": "Generated in multiple rpc service mode",
         "zrpc_out": "The zrpc output directory",
@@ -259,7 +284,8 @@
         "remote": "{{.global.remote}}",
         "branch": "{{.global.branch}}",
         "verbose": "Enable log output",
-        "client": "Whether to generate rpc client"
+        "client": "Whether to generate rpc client",
+        "client-only": "Generate protobuf files and the RPC client without a server skeleton"
       }
     },
     "template": {

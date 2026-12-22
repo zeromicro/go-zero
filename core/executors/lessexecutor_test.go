@@ -19,7 +19,7 @@ func TestLessExecutor_DoOrDiscard(t *testing.T) {
 
 func BenchmarkLessExecutor(b *testing.B) {
 	exec := NewLessExecutor(time.Millisecond)
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		exec.DoOrDiscard(func() {
 		})
 	}

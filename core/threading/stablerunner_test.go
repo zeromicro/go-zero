@@ -2,25 +2,28 @@ package threading
 
 import (
 	"math/rand"
-	"sort"
+	"runtime"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestStableRunner(t *testing.T) {
-	size := bufSize * 2
-	rand.NewSource(time.Now().UnixNano())
+	const workers = 2
+	size := workers * factor * 2
+	secondStarted := make(chan struct{})
 	runner := NewStableRunner(func(v int) float64 {
-		if v == 0 {
-			time.Sleep(time.Millisecond * 100)
-		} else {
-			time.Sleep(time.Millisecond * time.Duration(rand.Intn(10)))
+		// Force the first two tasks to overlap even on a single CPU.
+		if v == 1 {
+			close(secondStarted)
+		} else if v == 0 {
+			<-secondStarted
 		}
 		return float64(v) + 0.5
-	})
+	}, WithWorkers(workers))
 
 	var waitGroup sync.WaitGroup
 	waitGroup.Add(1)
@@ -32,15 +35,11 @@ func TestStableRunner(t *testing.T) {
 		waitGroup.Done()
 	}()
 
-	values := make([]float64, size)
-	for i := 0; i < size; i++ {
-		var err error
-		values[i], err = runner.Get()
+	for i := range size {
+		value, err := runner.Get()
 		assert.NoError(t, err)
-		time.Sleep(time.Millisecond)
+		assert.Equal(t, float64(i)+0.5, value)
 	}
-
-	assert.True(t, sort.Float64sAreSorted(values))
 	waitGroup.Wait()
 
 	assert.Equal(t, ErrRunnerClosed, runner.Push(1))
@@ -48,39 +47,65 @@ func TestStableRunner(t *testing.T) {
 	assert.Equal(t, ErrRunnerClosed, err)
 }
 
-func FuzzStableRunner(f *testing.F) {
-	rand.NewSource(time.Now().UnixNano())
-	f.Add(uint64(bufSize))
-	f.Fuzz(func(t *testing.T, n uint64) {
-		runner := NewStableRunner(func(v int) float64 {
-			if v == 0 {
-				time.Sleep(time.Millisecond * 100)
-			} else {
-				time.Sleep(time.Millisecond * time.Duration(rand.Intn(10)))
-			}
-			return float64(v) + 0.5
-		})
-
-		go func() {
-			for i := 0; i < int(n); i++ {
+func TestStableRunnerWithWorkers(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		opts []StableRunnerOption
+		want int
+	}{
+		{"default", nil, runtime.NumCPU()},
+		{"single", []StableRunnerOption{WithWorkers(1)}, 1},
+		{"multiple", []StableRunnerOption{WithWorkers(3)}, 3},
+		{"zero", []StableRunnerOption{WithWorkers(0)}, 1},
+		{"negative", []StableRunnerOption{WithWorkers(-1)}, 1},
+		{"last wins", []StableRunnerOption{WithWorkers(3), WithWorkers(2)}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := NewStableRunner(func(v int) int { return v }, tt.opts...)
+			assert.Equal(t, tt.want, cap(runner.runner.limitChan))
+			assert.Len(t, runner.ring, tt.want*factor)
+			for i := range 2 * len(runner.ring) {
 				assert.NoError(t, runner.Push(i))
+				got, err := runner.Get()
+				assert.NoError(t, err)
+				assert.Equal(t, i, got)
 			}
-		}()
+			runner.Wait()
+		})
+	}
+}
 
-		values := make([]float64, n)
-		for i := 0; i < int(n); i++ {
-			var err error
-			values[i], err = runner.Get()
-			assert.NoError(t, err)
+func FuzzStableRunner(f *testing.F) {
+	bufSize := runtime.NumCPU() * factor
+	f.Add(uint64(bufSize))
+	f.Add(uint64(bufSize * 2))
+	f.Add(uint64(bufSize - 1))
+	f.Add(uint64(bufSize + 1))
+	f.Fuzz(func(t *testing.T, n uint64) {
+		if n > uint64(4*bufSize) {
+			t.Skip()
 		}
-
-		runner.Wait()
-		assert.True(t, sort.Float64sAreSorted(values))
-
-		// make sure returning errors after runner is closed
-		assert.Equal(t, ErrRunnerClosed, runner.Push(1))
-		_, err := runner.Get()
-		assert.Equal(t, ErrRunnerClosed, err)
+		synctest.Test(t, func(t *testing.T) {
+			runner := NewStableRunner(func(v int) float64 {
+				// Vary completion order reproducibly without waiting on the wall clock.
+				time.Sleep(time.Duration(3-v%3) * time.Millisecond)
+				return float64(v) + 0.5
+			})
+			go func() {
+				for i := range int(n) {
+					assert.NoError(t, runner.Push(i))
+				}
+			}()
+			for i := range int(n) {
+				value, err := runner.Get()
+				assert.NoError(t, err)
+				assert.Equal(t, float64(i)+0.5, value)
+			}
+			runner.Wait()
+			assert.Equal(t, ErrRunnerClosed, runner.Push(1))
+			_, err := runner.Get()
+			assert.Equal(t, ErrRunnerClosed, err)
+		})
 	})
 }
 
@@ -90,7 +115,7 @@ func BenchmarkStableRunner(b *testing.B) {
 		return float64(v) + 0.5
 	})
 
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		_ = runner.Push(i)
 		_, _ = runner.Get()
 	}

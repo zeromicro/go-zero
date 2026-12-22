@@ -17,7 +17,7 @@ func TestRand(t *testing.T) {
 }
 
 func BenchmarkRandString(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = Randn(10)
 	}
 }

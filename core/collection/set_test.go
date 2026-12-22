@@ -96,7 +96,7 @@ func TestTypedSetMultipleTypes(t *testing.T) {
 // Set benchmarks
 func BenchmarkTypedIntSet(b *testing.B) {
 	s := NewSet[int]()
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		s.Add(i)
 		_ = s.Contains(i)
 	}
@@ -104,7 +104,7 @@ func BenchmarkTypedIntSet(b *testing.B) {
 
 func BenchmarkTypedStringSet(b *testing.B) {
 	s := NewSet[string]()
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		s.Add(string(rune(i)))
 		_ = s.Contains(string(rune(i)))
 	}
@@ -113,7 +113,7 @@ func BenchmarkTypedStringSet(b *testing.B) {
 // Legacy tests remain unchanged for backward compatibility
 func BenchmarkRawSet(b *testing.B) {
 	m := make(map[any]struct{})
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		m[i] = struct{}{}
 		_ = m[i]
 	}

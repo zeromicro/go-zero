@@ -19,6 +19,7 @@ type DefaultTemplate struct {
 	text    string
 	goFmt   bool
 	funcMap template.FuncMap
+	onSave  func(path string, existed, written bool)
 }
 
 // With returns an instance of DefaultTemplate
@@ -41,9 +42,19 @@ func (t *DefaultTemplate) GoFmt(format bool) *DefaultTemplate {
 	return t
 }
 
+// OnSave observes successful writes and intentional skips.
+func (t *DefaultTemplate) OnSave(fn func(path string, existed, written bool)) *DefaultTemplate {
+	t.onSave = fn
+	return t
+}
+
 // SaveTo writes the codes to the target path
 func (t *DefaultTemplate) SaveTo(data any, path string, forceUpdate bool) error {
-	if pathx.FileExists(path) && !forceUpdate {
+	existed := pathx.FileExists(path)
+	if existed && !forceUpdate {
+		if t.onSave != nil {
+			t.onSave(path, true, false)
+		}
 		return nil
 	}
 
@@ -52,7 +63,13 @@ func (t *DefaultTemplate) SaveTo(data any, path string, forceUpdate bool) error 
 		return err
 	}
 
-	return os.WriteFile(path, output.Bytes(), regularPerm)
+	if err := os.WriteFile(path, output.Bytes(), regularPerm); err != nil {
+		return err
+	}
+	if t.onSave != nil {
+		t.onSave(path, existed, true)
+	}
+	return nil
 }
 
 // Execute returns the codes after the template executed

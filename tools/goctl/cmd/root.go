@@ -44,8 +44,13 @@ var (
 // Execute executes the given command
 func Execute() {
 	os.Args = supportGoStdFlag(os.Args)
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(color.Red.Render(err.Error()))
+	if cmd, err := rootCmd.ExecuteC(); err != nil {
+		// Cobra already reports errors on stderr. Reserve stdout for JSON or check results.
+		asJSON, _ := cmd.Flags().GetBool("json")
+		check, _ := cmd.Flags().GetBool("check")
+		if !asJSON && !check {
+			fmt.Println(color.Red.Render(err.Error()))
+		}
 		os.Exit(codeFailure)
 	}
 }

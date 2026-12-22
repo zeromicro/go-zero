@@ -2,6 +2,7 @@ package executors
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,27 +10,16 @@ import (
 )
 
 func TestBulkExecutor(t *testing.T) {
-	var values []int
-	var lock sync.Mutex
-
+	var sizes []int
 	executor := NewBulkExecutor(func(items []any) {
-		lock.Lock()
-		values = append(values, len(items))
-		lock.Unlock()
+		sizes = append(sizes, len(items))
 	}, WithBulkTasks(10), WithBulkInterval(time.Minute))
 
 	for i := 0; i < 50; i++ {
-		executor.Add(1)
-		time.Sleep(time.Millisecond)
+		assert.NoError(t, executor.Add(1))
 	}
-
-	lock.Lock()
-	assert.True(t, len(values) > 0)
-	// ignore last value
-	for i := 0; i < len(values); i++ {
-		assert.Equal(t, 10, values[i])
-	}
-	lock.Unlock()
+	executor.Wait()
+	assert.Equal(t, []int{10, 10, 10, 10, 10}, sizes)
 }
 
 func TestBulkExecutorFlushInterval(t *testing.T) {
@@ -53,10 +43,10 @@ func TestBulkExecutorFlushInterval(t *testing.T) {
 }
 
 func TestBulkExecutorEmpty(t *testing.T) {
-	NewBulkExecutor(func(items []any) {
-		assert.Fail(t, "should not called")
+	executor := NewBulkExecutor(func(items []any) {
+		t.Error("empty executor should not run tasks")
 	}, WithBulkTasks(10), WithBulkInterval(time.Millisecond))
-	time.Sleep(time.Millisecond * 100)
+	executor.Wait()
 }
 
 func TestBulkExecutorFlush(t *testing.T) {
@@ -80,21 +70,23 @@ func TestBulkExecutorFlush(t *testing.T) {
 
 func TestBulkExecutorFlushSlowTasks(t *testing.T) {
 	const total = 1500
-	lock := new(sync.Mutex)
-	result := make([]any, 0, 10000)
+	release := make(chan struct{})
+	var count atomic.Int32
 	exec := NewBulkExecutor(func(tasks []any) {
-		time.Sleep(time.Millisecond * 100)
-		lock.Lock()
-		defer lock.Unlock()
-		result = append(result, tasks...)
-	}, WithBulkTasks(1000))
+		if len(tasks) == 1000 {
+			// Keep the full batch in flight until Flush processes the remainder.
+			<-release
+		}
+		count.Add(int32(len(tasks)))
+	}, WithBulkTasks(1000), WithBulkInterval(time.Minute))
 	for i := 0; i < total; i++ {
-		assert.Nil(t, exec.Add(i))
+		assert.NoError(t, exec.Add(i))
 	}
 
 	exec.Flush()
+	close(release)
 	exec.Wait()
-	assert.Equal(t, total, len(result))
+	assert.Equal(t, int32(total), count.Load())
 }
 
 func BenchmarkBulkExecutor(b *testing.B) {
@@ -103,7 +95,7 @@ func BenchmarkBulkExecutor(b *testing.B) {
 	be := NewBulkExecutor(func(tasks []any) {
 		time.Sleep(time.Millisecond * time.Duration(len(tasks)))
 	})
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		time.Sleep(time.Microsecond * 200)
 		be.Add(1)
 	}

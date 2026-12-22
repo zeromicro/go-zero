@@ -165,8 +165,7 @@ func BenchmarkPicker_HashConsistency(b *testing.B) {
 
 	ctx := SetHashKey(context.Background(), "hot_user_123")
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		res, err := p.Pick(balancer.PickInfo{Ctx: ctx})
 		if err != nil || res.SubConn == nil {
 			b.Fatalf("unexpected result: res=%v err=%v", res.SubConn, err)

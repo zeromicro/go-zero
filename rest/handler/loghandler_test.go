@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -71,21 +72,23 @@ func TestLogHandlerVeryLong(t *testing.T) {
 }
 
 func TestLogHandlerSlow(t *testing.T) {
-	handlers := []func(handler http.Handler) http.Handler{
-		LogHandler,
-		DetailedLogHandler,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		handlers := []func(handler http.Handler) http.Handler{
+			LogHandler,
+			DetailedLogHandler,
+		}
 
-	for _, logHandler := range handlers {
-		req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-		handler := logHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(defaultSlowThreshold + time.Millisecond*50)
-		}))
+		for _, logHandler := range handlers {
+			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+			handler := logHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				time.Sleep(defaultSlowThreshold + time.Millisecond*50)
+			}))
 
-		resp := httptest.NewRecorder()
-		handler.ServeHTTP(resp, req)
-		assert.Equal(t, http.StatusOK, resp.Code)
-	}
+			resp := httptest.NewRecorder()
+			handler.ServeHTTP(resp, req)
+			assert.Equal(t, http.StatusOK, resp.Code)
+		}
+	})
 }
 
 func TestLogHandlerSSE(t *testing.T) {
@@ -96,35 +99,39 @@ func TestLogHandlerSSE(t *testing.T) {
 
 	for _, logHandler := range handlers {
 		t.Run("SSE request with normal duration", func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-			req.Header.Set(headerAccept, valueSSE)
+			synctest.Test(t, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+				req.Header.Set(headerAccept, valueSSE)
 
-			handler := logHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				time.Sleep(defaultSlowThreshold + time.Second)
-				w.WriteHeader(http.StatusOK)
-			}))
+				handler := logHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					time.Sleep(defaultSlowThreshold + time.Second)
+					w.WriteHeader(http.StatusOK)
+				}))
 
-			resp := httptest.NewRecorder()
-			handler.ServeHTTP(resp, req)
-			assert.Equal(t, http.StatusOK, resp.Code)
+				resp := httptest.NewRecorder()
+				handler.ServeHTTP(resp, req)
+				assert.Equal(t, http.StatusOK, resp.Code)
+			})
 		})
 
 		t.Run("SSE request exceeding SSE threshold", func(t *testing.T) {
-			originalThreshold := sseSlowThreshold.Load()
-			SetSSESlowThreshold(time.Millisecond * 100)
-			defer SetSSESlowThreshold(originalThreshold)
+			synctest.Test(t, func(t *testing.T) {
+				originalThreshold := sseSlowThreshold.Load()
+				SetSSESlowThreshold(time.Millisecond * 100)
+				defer SetSSESlowThreshold(originalThreshold)
 
-			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-			req.Header.Set(headerAccept, valueSSE)
+				req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+				req.Header.Set(headerAccept, valueSSE)
 
-			handler := logHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				time.Sleep(time.Millisecond * 150)
-				w.WriteHeader(http.StatusOK)
-			}))
+				handler := logHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					time.Sleep(time.Millisecond * 150)
+					w.WriteHeader(http.StatusOK)
+				}))
 
-			resp := httptest.NewRecorder()
-			handler.ServeHTTP(resp, req)
-			assert.Equal(t, http.StatusOK, resp.Code)
+				resp := httptest.NewRecorder()
+				handler.ServeHTTP(resp, req)
+				assert.Equal(t, http.StatusOK, resp.Code)
+			})
 		})
 	}
 }
@@ -154,26 +161,28 @@ func TestLogHandlerThresholdSelection(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
-			if tt.acceptHeader != "" {
-				req.Header.Set(headerAccept, tt.acceptHeader)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "http://localhost", http.NoBody)
+				if tt.acceptHeader != "" {
+					req.Header.Set(headerAccept, tt.acceptHeader)
+				}
 
-			SetSlowThreshold(time.Millisecond * 100)
-			SetSSESlowThreshold(time.Millisecond * 200)
-			defer func() {
-				SetSlowThreshold(defaultSlowThreshold)
-				SetSSESlowThreshold(defaultSSESlowThreshold)
-			}()
+				SetSlowThreshold(time.Millisecond * 100)
+				SetSSESlowThreshold(time.Millisecond * 200)
+				defer func() {
+					SetSlowThreshold(defaultSlowThreshold)
+					SetSSESlowThreshold(defaultSSESlowThreshold)
+				}()
 
-			handler := LogHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				time.Sleep(time.Millisecond * 150)
-				w.WriteHeader(http.StatusOK)
-			}))
+				handler := LogHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					time.Sleep(time.Millisecond * 150)
+					w.WriteHeader(http.StatusOK)
+				}))
 
-			resp := httptest.NewRecorder()
-			handler.ServeHTTP(resp, req)
-			assert.Equal(t, http.StatusOK, resp.Code)
+				resp := httptest.NewRecorder()
+				handler.ServeHTTP(resp, req)
+				assert.Equal(t, http.StatusOK, resp.Code)
+			})
 		})
 	}
 }
@@ -272,7 +281,7 @@ func BenchmarkLogHandler(b *testing.B) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, req)
 	}

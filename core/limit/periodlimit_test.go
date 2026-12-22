@@ -18,15 +18,14 @@ func TestPeriodLimit_TakeWithAlign(t *testing.T) {
 }
 
 func TestPeriodLimit_RedisUnavailable(t *testing.T) {
-	s, err := miniredis.Run()
-	assert.Nil(t, err)
+	s := miniredis.RunT(t)
 
 	const (
 		seconds = 1
 		quota   = 5
 	)
 	l := NewPeriodLimit(seconds, quota, redis.New(s.Addr()), "periodlimit")
-	s.Close()
+	s.SetError("ERR unavailable")
 	val, err := l.Take("first")
 	assert.NotNil(t, err)
 	assert.Equal(t, 0, val)
@@ -65,8 +64,7 @@ func testPeriodLimit(t *testing.T, opts ...PeriodOption) {
 }
 
 func TestQuotaFull(t *testing.T) {
-	s, err := miniredis.Run()
-	assert.Nil(t, err)
+	s := miniredis.RunT(t)
 
 	l := NewPeriodLimit(1, 1, redis.New(s.Addr()), "periodlimit")
 	val, err := l.Take("first")

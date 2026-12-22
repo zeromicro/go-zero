@@ -237,19 +237,17 @@ func executeMappers[T, U any](mCtx mapperContext[T, U]) {
 				return
 			}
 
-			wg.Add(1)
-			go func() {
+			wg.Go(func() {
 				defer func() {
 					if r := recover(); r != nil {
 						atomic.AddInt32(&failed, 1)
 						mCtx.panicChan.write(buildPanicInfo(r, debug.Stack()))
 					}
-					wg.Done()
 					<-pool
 				}()
 
 				mCtx.mapper(item, writer)
-			}()
+			})
 		}
 	}
 }

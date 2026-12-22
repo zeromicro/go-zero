@@ -312,7 +312,7 @@ func (u *Unmarshaler) fillUnmarshalerStruct(fieldType reflect.Type,
 	target := reflect.New(baseType)
 	switch u.key {
 	case jsonTagKey:
-		unmarshaler, ok := target.Interface().(json.Unmarshaler)
+		unmarshaler, ok := reflect.TypeAssert[json.Unmarshaler](target)
 		if !ok {
 			return errUnsupportedType
 		}
@@ -383,38 +383,22 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 
 			targetValue.SetMapIndex(key, innerValue)
 		default:
+			val := keythValue
 			switch v := keythData.(type) {
-			case bool:
-				if dereffedElemKind != reflect.Bool {
-					return emptyValue, errTypeMismatch
-				}
-
-				targetValue.SetMapIndex(key, reflect.ValueOf(v))
-			case string:
-				if dereffedElemKind != reflect.String {
-					return emptyValue, errTypeMismatch
-				}
-
-				val := reflect.ValueOf(v)
-				if !val.Type().AssignableTo(dereffedElemType) {
-					return emptyValue, errTypeMismatch
-				}
-
-				targetValue.SetMapIndex(key, val)
+			case bool, string:
+				val = reflect.ValueOf(v)
 			case json.Number:
-				target := reflect.New(dereffedElemType)
-				if err := setValueFromString(dereffedElemKind, target.Elem(), v.String()); err != nil {
+				val = reflect.New(dereffedElemType).Elem()
+				if err := setValueFromString(dereffedElemKind, val, v.String()); err != nil {
 					return emptyValue, err
 				}
-
-				targetValue.SetMapIndex(key, target.Elem())
-			default:
-				if dereffedElemKind != keythValue.Kind() {
-					return emptyValue, errTypeMismatch
-				}
-
-				targetValue.SetMapIndex(key, keythValue)
 			}
+
+			if val.Kind() != dereffedElemKind || !val.Type().AssignableTo(dereffedElemType) {
+				return emptyValue, errTypeMismatch
+			}
+
+			SetMapIndexValue(elemType, targetValue, key, val)
 		}
 	}
 
@@ -424,7 +408,7 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 func (u *Unmarshaler) implementsUnmarshaler(t reflect.Type) bool {
 	switch u.key {
 	case jsonTagKey:
-		return t.Implements(reflect.TypeOf((*json.Unmarshaler)(nil)).Elem())
+		return t.Implements(reflect.TypeFor[json.Unmarshaler]())
 	default:
 		return false
 	}
@@ -740,12 +724,12 @@ func (u *Unmarshaler) processFieldTextUnmarshaler(fieldType reflect.Type, value 
 		if value.Elem().Kind() == reflect.Ptr {
 			target := reflect.New(Deref(fieldType))
 			SetValue(fieldType.Elem(), value, target)
-			tval, ok = target.Interface().(encoding.TextUnmarshaler)
+			tval, ok = reflect.TypeAssert[encoding.TextUnmarshaler](target)
 		} else {
-			tval, ok = value.Interface().(encoding.TextUnmarshaler)
+			tval, ok = reflect.TypeAssert[encoding.TextUnmarshaler](value)
 		}
 	} else {
-		tval, ok = value.Addr().Interface().(encoding.TextUnmarshaler)
+		tval, ok = reflect.TypeAssert[encoding.TextUnmarshaler](value.Addr())
 	}
 	if ok {
 		switch mv := mapValue.(type) {

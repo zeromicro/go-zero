@@ -17,7 +17,6 @@ func CloneIntoGitHome(url, branch string) (dir string, err error) {
 	if err != nil {
 		return "", err
 	}
-	os.RemoveAll(gitHome)
 	ext := filepath.Ext(url)
 	repo := strings.TrimSuffix(filepath.Base(url), ext)
 	dir = filepath.Join(gitHome, repo)
@@ -38,7 +37,7 @@ func CloneIntoGitHome(url, branch string) (dir string, err error) {
 	args = append(args, url, dir)
 	cmd := exec.Command(path, args...)
 	cmd.Env = os.Environ()
-	cmd.Stdout = os.Stdout
+	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	err = cmd.Run()
 	return

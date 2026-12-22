@@ -1,6 +1,9 @@
 package token
 
-import "fmt"
+import (
+	"fmt"
+	"path/filepath"
+)
 
 // IllegalPosition is a position that is not valid.
 var IllegalPosition = Position{}
@@ -17,5 +20,5 @@ func (p Position) String() string {
 	if len(p.Filename) == 0 {
 		return fmt.Sprint(p.Line, ":", p.Column)
 	}
-	return fmt.Sprint(p.Filename, " ", p.Line, ":", p.Column)
+	return fmt.Sprint(filepath.Base(p.Filename), " ", p.Line, ":", p.Column)
 }

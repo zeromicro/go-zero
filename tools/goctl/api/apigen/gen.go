@@ -10,7 +10,7 @@ import (
 
 	"github.com/gookit/color"
 	"github.com/spf13/cobra"
-	"github.com/zeromicro/go-zero/tools/goctl/util"
+	apiutil "github.com/zeromicro/go-zero/tools/goctl/api/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
@@ -35,22 +35,15 @@ func CreateApiTemplate(_ *cobra.Command, _ []string) error {
 		return errors.New("missing -o")
 	}
 
+	if err := apiutil.PrepareTemplates(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
+	}
+
 	fp, err := pathx.CreateIfNotExist(apiFile)
 	if err != nil {
 		return err
 	}
 	defer fp.Close()
-
-	if len(VarStringRemote) > 0 {
-		repo, _ := util.CloneIntoGitHome(VarStringRemote, VarStringBranch)
-		if len(repo) > 0 {
-			VarStringHome = repo
-		}
-	}
-
-	if len(VarStringHome) > 0 {
-		pathx.RegisterGoctlHome(VarStringHome)
-	}
 
 	text, err := pathx.LoadTemplate(category, apiTemplateFile, apiTemplate)
 	if err != nil {

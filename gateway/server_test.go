@@ -8,10 +8,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/discov"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -86,7 +88,7 @@ func TestMustNewServer(t *testing.T) {
 	go s.Server.Start()
 	defer s.Stop()
 
-	time.Sleep(time.Millisecond * 200)
+	waitForGateway(t, c)
 
 	resp, err := httpc.Do(context.Background(), http.MethodGet, "http://localhost:18881/deposit/100", nil)
 	assert.NoError(t, err)
@@ -171,7 +173,7 @@ func TestHttpToHttp(t *testing.T) {
 	go s.Start()
 	defer s.Stop()
 
-	time.Sleep(time.Millisecond * 200)
+	waitForGateway(t, c)
 
 	t.Run("/api/ping", func(t *testing.T) {
 		resp, err := httpc.Do(context.Background(), http.MethodGet,
@@ -210,6 +212,57 @@ func TestHttpToHttp(t *testing.T) {
 	})
 }
 
+func TestHttpToHttpContentType(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+	}{
+		{
+			name:        "csv",
+			contentType: "text/csv; charset=utf-8",
+			body:        "id,amount\n1,100\n",
+		},
+		{
+			name:        "html",
+			contentType: "text/html; charset=utf-8",
+			body:        "<html><body>Login</body></html>",
+		},
+		{
+			name:        "json",
+			contentType: "application/json; charset=utf-8",
+			body:        `{"code":0}`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", test.contentType)
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(test.body))
+				}))
+			defer upstream.Close()
+
+			handler := new(Server).buildHttpHandler(&HttpClientConf{
+				Target: upstream.Listener.Addr().String(),
+			})
+
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, "/test", nil)
+			handler.ServeHTTP(w, r)
+
+			resp := w.Result()
+			defer resp.Body.Close()
+
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, []string{test.contentType}, resp.Header.Values("Content-Type"))
+			assert.Equal(t, test.body, w.Body.String())
+		})
+	}
+}
+
 func TestHttpToHttpBadUpstream(t *testing.T) {
 	var c GatewayConf
 	assert.NoError(t, conf.FillDefault(&c))
@@ -236,7 +289,7 @@ func TestHttpToHttpBadUpstream(t *testing.T) {
 	go s.Start()
 	defer s.Stop()
 
-	time.Sleep(time.Millisecond * 200)
+	waitForGateway(t, c)
 
 	t.Run("/api/ping", func(t *testing.T) {
 		resp, err := httpc.Do(context.Background(), http.MethodGet,
@@ -301,6 +354,19 @@ func pingHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("pong"))
 }
 
+func waitForGateway(t *testing.T, c GatewayConf) {
+	t.Helper()
+	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
+	require.Eventually(t, func() bool {
+		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}, 2*time.Second, 10*time.Millisecond, "gateway did not start on %s", addr)
+}
+
 func startTestServer(t *testing.T) *http.Server {
 	http.HandleFunc("/api/ping", pingHandler)
 
@@ -309,8 +375,10 @@ func startTestServer(t *testing.T) *http.Server {
 		Handler: http.DefaultServeMux,
 	}
 
+	listener, err := net.Listen("tcp", server.Addr)
+	require.NoError(t, err)
 	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			t.Errorf("failed to start server: %v", err)
 		}
 	}()

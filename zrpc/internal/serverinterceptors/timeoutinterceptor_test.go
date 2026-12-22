@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -39,61 +40,65 @@ func TestUnaryTimeoutInterceptor_panic(t *testing.T) {
 }
 
 func TestUnaryTimeoutInterceptor_timeout(t *testing.T) {
-	const timeout = time.Millisecond * 10
-	interceptor := UnaryTimeoutInterceptor(timeout)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
-		FullMethod: "/",
-	}, func(ctx context.Context, req any) (any, error) {
-		defer wg.Done()
-		tm, ok := ctx.Deadline()
-		assert.True(t, ok)
-		assert.True(t, tm.Before(time.Now().Add(timeout+time.Millisecond)))
-		return nil, nil
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Millisecond * 10
+		interceptor := UnaryTimeoutInterceptor(timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		want := time.Now().Add(timeout)
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
+			FullMethod: "/",
+		}, func(ctx context.Context, req any) (any, error) {
+			tm, ok := ctx.Deadline()
+			assert.True(t, ok)
+			assert.Equal(t, want, tm)
+			return nil, nil
+		})
+
+		assert.Nil(t, err)
 	})
-	wg.Wait()
-	assert.Nil(t, err)
 }
 
 func TestUnaryTimeoutInterceptor_timeoutExpire(t *testing.T) {
-	const timeout = time.Millisecond * 10
-	interceptor := UnaryTimeoutInterceptor(timeout)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	defer cancel()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
-		FullMethod: "/",
-	}, func(ctx context.Context, req any) (any, error) {
-		defer wg.Done()
-		time.Sleep(time.Millisecond * 50)
-		return nil, nil
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Millisecond * 10
+		interceptor := UnaryTimeoutInterceptor(timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		defer cancel()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
+			FullMethod: "/",
+		}, func(ctx context.Context, req any) (any, error) {
+			defer wg.Done()
+			time.Sleep(time.Millisecond * 50)
+			return nil, nil
+		})
+		wg.Wait()
+		assert.EqualValues(t, deadlineExceededErr, err)
 	})
-	wg.Wait()
-	assert.EqualValues(t, deadlineExceededErr, err)
 }
 
 func TestUnaryTimeoutInterceptor_cancel(t *testing.T) {
-	const timeout = time.Minute * 10
-	interceptor := UnaryTimeoutInterceptor(timeout)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Minute * 10
+		interceptor := UnaryTimeoutInterceptor(timeout)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
-		FullMethod: "/",
-	}, func(ctx context.Context, req any) (any, error) {
-		defer wg.Done()
-		time.Sleep(time.Millisecond * 50)
-		return nil, nil
+		var wg sync.WaitGroup
+		wg.Add(1)
+		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
+			FullMethod: "/",
+		}, func(ctx context.Context, req any) (any, error) {
+			defer wg.Done()
+			time.Sleep(time.Millisecond * 50)
+			return nil, nil
+		})
+
+		wg.Wait()
+		assert.EqualValues(t, canceledErr, err)
 	})
-
-	wg.Wait()
-	assert.EqualValues(t, canceledErr, err)
 }
 
 type tempServer struct {
@@ -145,23 +150,27 @@ func TestUnaryTimeoutInterceptor_TimeoutStrategy(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				interceptor := UnaryTimeoutInterceptor(tt.args.interceptorTimeout)
+				ctx, cancel := context.WithTimeout(context.Background(), tt.args.contextTimeout)
+				defer cancel()
 
-			interceptor := UnaryTimeoutInterceptor(tt.args.interceptorTimeout)
-			ctx, cancel := context.WithTimeout(context.Background(), tt.args.contextTimeout)
-			defer cancel()
+				svr := &tempServer{timeout: tt.args.serverTimeout}
 
-			svr := &tempServer{timeout: tt.args.serverTimeout}
+				done := make(chan struct{})
+				_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
+					Server:     svr,
+					FullMethod: tt.args.fullMethod,
+				}, func(ctx context.Context, req interface{}) (interface{}, error) {
+					defer close(done)
+					svr.run(tt.args.runTime)
+					return nil, nil
+				})
+				<-done
+				t.Logf("error: %+v", err)
 
-			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
-				Server:     svr,
-				FullMethod: tt.args.fullMethod,
-			}, func(ctx context.Context, req interface{}) (interface{}, error) {
-				svr.run(tt.args.runTime)
-				return nil, nil
+				assert.EqualValues(t, tt.wantErr, err)
 			})
-			t.Logf("error: %+v", err)
-
-			assert.EqualValues(t, tt.wantErr, err)
 		})
 	}
 }
@@ -216,30 +225,34 @@ func TestUnaryTimeoutInterceptor_SpecifiedTimeout(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
-			var specifiedTimeouts []MethodTimeoutConf
-			if tt.args.methodTimeout > 0 {
-				specifiedTimeouts = []MethodTimeoutConf{
-					{
-						FullMethod: tt.args.method,
-						Timeout:    tt.args.methodTimeout,
-					},
+			synctest.Test(t, func(t *testing.T) {
+				var specifiedTimeouts []MethodTimeoutConf
+				if tt.args.methodTimeout > 0 {
+					specifiedTimeouts = []MethodTimeoutConf{
+						{
+							FullMethod: tt.args.method,
+							Timeout:    tt.args.methodTimeout,
+						},
+					}
 				}
-			}
 
-			interceptor := UnaryTimeoutInterceptor(tt.args.interceptorTimeout, specifiedTimeouts...)
-			ctx, cancel := context.WithTimeout(context.Background(), tt.args.contextTimeout)
-			defer cancel()
+				interceptor := UnaryTimeoutInterceptor(tt.args.interceptorTimeout, specifiedTimeouts...)
+				ctx, cancel := context.WithTimeout(context.Background(), tt.args.contextTimeout)
+				defer cancel()
 
-			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
-				FullMethod: tt.args.method,
-			}, func(ctx context.Context, req interface{}) (interface{}, error) {
-				time.Sleep(tt.args.runTime)
-				return nil, nil
+				done := make(chan struct{})
+				_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{
+					FullMethod: tt.args.method,
+				}, func(ctx context.Context, req interface{}) (interface{}, error) {
+					defer close(done)
+					time.Sleep(tt.args.runTime)
+					return nil, nil
+				})
+				<-done
+				t.Logf("error: %+v", err)
+
+				assert.EqualValues(t, tt.wantErr, err)
 			})
-			t.Logf("error: %+v", err)
-
-			assert.EqualValues(t, tt.wantErr, err)
 		})
 	}
 }

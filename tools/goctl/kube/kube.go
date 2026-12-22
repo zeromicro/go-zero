@@ -56,10 +56,11 @@ func deploymentCommand(_ *cobra.Command, _ []string) error {
 	remote := varStringRemote
 	branch := varStringBranch
 	if len(remote) > 0 {
-		repo, _ := util.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
+		repo, err := util.CloneIntoGitHome(remote, branch)
+		if err != nil {
+			return fmt.Errorf("clone kube templates: %w", err)
 		}
+		home = repo
 	}
 
 	if len(home) > 0 {
@@ -135,6 +136,10 @@ func GenTemplates() error {
 
 // RevertTemplate reverts the given template file to the default value.
 func RevertTemplate(name string) error {
+	if name == jobTemplateFile {
+		return pathx.CreateTemplate(category, name, jobTemplate)
+	}
+
 	return pathx.CreateTemplate(category, name, deploymentTemplate)
 }
 
