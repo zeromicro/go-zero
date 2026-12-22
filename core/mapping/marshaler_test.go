@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -377,6 +378,43 @@ func TestMarshal_RangeOut(t *testing.T) {
 		_, err := Marshal(test)
 		assert.NotNil(t, err)
 	}
+}
+
+func TestMarshal_RangeNaN(t *testing.T) {
+	tests := []any{
+		struct {
+			Float64 float64 `json:"float64,range=[0:1]"`
+		}{
+			Float64: math.NaN(),
+		},
+		struct {
+			Float64 float64 `form:"float64,range=(0:1)"`
+		}{
+			Float64: math.NaN(),
+		},
+		struct {
+			Float32 float32 `json:"float32,range=[0:1],optional"`
+		}{
+			Float32: float32(math.NaN()),
+		},
+		struct {
+			Float64 float64 `json:"float64,range=[0:]"`
+		}{
+			Float64: math.NaN(),
+		},
+	}
+
+	for _, test := range tests {
+		_, err := Marshal(test)
+		assert.EqualError(t, err, "NaN out of range")
+	}
+
+	_, err := Marshal(struct {
+		Float64 float64 `json:"float64"`
+	}{
+		Float64: math.NaN(),
+	})
+	assert.NoError(t, err)
 }
 
 func TestMarshal_RangeIllegal(t *testing.T) {
