@@ -3,6 +3,7 @@ package fx
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,10 +18,14 @@ func TestWithPanic(t *testing.T) {
 }
 
 func TestWithTimeout(t *testing.T) {
-	assert.Equal(t, ErrTimeout, DoWithTimeout(func() error {
-		time.Sleep(time.Millisecond * 50)
-		return nil
-	}, time.Millisecond))
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		assert.Equal(t, ErrTimeout, DoWithTimeout(func() error {
+			<-release
+			return nil
+		}, time.Millisecond))
+	})
 }
 
 func TestWithoutTimeout(t *testing.T) {
@@ -30,14 +35,18 @@ func TestWithoutTimeout(t *testing.T) {
 }
 
 func TestWithCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(time.Millisecond * 10)
-		cancel()
-	}()
-	err := DoWithTimeout(func() error {
-		time.Sleep(time.Minute)
-		return nil
-	}, time.Second, WithContext(ctx))
-	assert.Equal(t, ErrCanceled, err)
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			time.Sleep(time.Millisecond * 10)
+			cancel()
+		}()
+		err := DoWithTimeout(func() error {
+			<-release
+			return nil
+		}, time.Second, WithContext(ctx))
+		assert.Equal(t, ErrCanceled, err)
+	})
 }

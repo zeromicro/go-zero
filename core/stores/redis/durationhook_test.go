@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	red "github.com/redis/go-redis/v9"
@@ -33,21 +34,23 @@ func TestHookProcessCase1(t *testing.T) {
 }
 
 func TestHookProcessCase2(t *testing.T) {
-	tracetest.NewInMemoryExporter(t)
-	w := logtest.NewCollector(t)
+	synctest.Test(t, func(t *testing.T) {
+		tracetest.NewInMemoryExporter(t)
+		w := logtest.NewCollector(t)
 
-	err := defaultDurationHook.ProcessHook(func(ctx context.Context, cmd red.Cmder) error {
-		assert.Equal(t, "redis", tracesdk.SpanFromContext(ctx).(interface{ Name() string }).Name())
-		time.Sleep(slowThreshold.Load() + time.Millisecond)
-		return nil
-	})(context.Background(), red.NewCmd(context.Background()))
-	if err != nil {
-		t.Fatal(err)
-	}
+		err := defaultDurationHook.ProcessHook(func(ctx context.Context, cmd red.Cmder) error {
+			assert.Equal(t, "redis", tracesdk.SpanFromContext(ctx).(interface{ Name() string }).Name())
+			time.Sleep(slowThreshold.Load() + time.Millisecond)
+			return nil
+		})(context.Background(), red.NewCmd(context.Background()))
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	assert.True(t, strings.Contains(w.String(), "slow"))
-	assert.True(t, strings.Contains(w.String(), "trace"))
-	assert.True(t, strings.Contains(w.String(), "span"))
+		assert.True(t, strings.Contains(w.String(), "slow"))
+		assert.True(t, strings.Contains(w.String(), "trace"))
+		assert.True(t, strings.Contains(w.String(), "span"))
+	})
 }
 
 func TestHookProcessPipelineCase1(t *testing.T) {
@@ -71,21 +74,23 @@ func TestHookProcessPipelineCase1(t *testing.T) {
 }
 
 func TestHookProcessPipelineCase2(t *testing.T) {
-	tracetest.NewInMemoryExporter(t)
-	w := logtest.NewCollector(t)
+	synctest.Test(t, func(t *testing.T) {
+		tracetest.NewInMemoryExporter(t)
+		w := logtest.NewCollector(t)
 
-	err := defaultDurationHook.ProcessPipelineHook(func(ctx context.Context, cmds []red.Cmder) error {
-		assert.Equal(t, "redis", tracesdk.SpanFromContext(ctx).(interface{ Name() string }).Name())
-		time.Sleep(slowThreshold.Load() + time.Millisecond)
-		return nil
-	})(context.Background(), []red.Cmder{
-		red.NewCmd(context.Background()),
+		err := defaultDurationHook.ProcessPipelineHook(func(ctx context.Context, cmds []red.Cmder) error {
+			assert.Equal(t, "redis", tracesdk.SpanFromContext(ctx).(interface{ Name() string }).Name())
+			time.Sleep(slowThreshold.Load() + time.Millisecond)
+			return nil
+		})(context.Background(), []red.Cmder{
+			red.NewCmd(context.Background()),
+		})
+		assert.NoError(t, err)
+
+		assert.True(t, strings.Contains(w.String(), "slow"))
+		assert.True(t, strings.Contains(w.String(), "trace"))
+		assert.True(t, strings.Contains(w.String(), "span"))
 	})
-	assert.NoError(t, err)
-
-	assert.True(t, strings.Contains(w.String(), "slow"))
-	assert.True(t, strings.Contains(w.String(), "trace"))
-	assert.True(t, strings.Contains(w.String(), "span"))
 }
 
 func TestHookProcessPipelineCase3(t *testing.T) {

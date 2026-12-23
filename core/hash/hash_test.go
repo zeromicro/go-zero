@@ -49,14 +49,14 @@ func TestMd5Hex_Empty(t *testing.T) {
 }
 
 func BenchmarkHashFnv(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		h := fnv.New32()
 		new(big.Int).SetBytes(h.Sum([]byte(text))).Int64()
 	}
 }
 
 func BenchmarkHashMd5(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		h := md5.New()
 		bytes := h.Sum([]byte(text))
 		new(big.Int).SetBytes(bytes).Int64()
@@ -64,7 +64,7 @@ func BenchmarkHashMd5(b *testing.B) {
 }
 
 func BenchmarkMurmur3(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		Hash([]byte(text))
 	}
 }

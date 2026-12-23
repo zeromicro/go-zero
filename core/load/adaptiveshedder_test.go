@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -27,181 +28,193 @@ func init() {
 }
 
 func TestAdaptiveShedder(t *testing.T) {
-	DisableLog()
-	shedder := NewAdaptiveShedder(WithWindow(bucketDuration), WithBuckets(buckets), WithCpuThreshold(100))
-	var wg sync.WaitGroup
-	var drop int64
-	proba := mathx.NewProba()
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 30; i++ {
-				promise, err := shedder.Allow()
-				if err != nil {
-					atomic.AddInt64(&drop, 1)
-				} else {
-					count := rand.Intn(5)
-					time.Sleep(time.Millisecond * time.Duration(count))
-					if proba.TrueOnProba(0.01) {
-						promise.Fail()
+	synctest.Test(t, func(t *testing.T) {
+		DisableLog()
+		shedder := NewAdaptiveShedder(WithWindow(bucketDuration), WithBuckets(buckets), WithCpuThreshold(100))
+		var wg sync.WaitGroup
+		var drop int64
+		proba := mathx.NewProba()
+		for i := 0; i < 100; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 30; i++ {
+					promise, err := shedder.Allow()
+					if err != nil {
+						atomic.AddInt64(&drop, 1)
 					} else {
-						promise.Pass()
+						count := rand.Intn(5)
+						time.Sleep(time.Millisecond * time.Duration(count))
+						if proba.TrueOnProba(0.01) {
+							promise.Fail()
+						} else {
+							promise.Pass()
+						}
 					}
 				}
-			}
-		}()
-	}
-	wg.Wait()
+			}()
+		}
+		wg.Wait()
+	})
 }
 
 func TestAdaptiveShedderMaxPass(t *testing.T) {
-	passCounter := newRollingWindow()
-	for i := 1; i <= 10; i++ {
-		passCounter.Add(int64(i * 100))
-		time.Sleep(bucketDuration)
-	}
-	shedder := &adaptiveShedder{
-		passCounter:     passCounter,
-		droppedRecently: syncx.NewAtomicBool(),
-	}
-	assert.Equal(t, int64(1000), shedder.maxPass())
+	synctest.Test(t, func(t *testing.T) {
+		passCounter := newRollingWindow()
+		for i := 1; i <= 10; i++ {
+			passCounter.Add(int64(i * 100))
+			time.Sleep(bucketDuration)
+		}
+		shedder := &adaptiveShedder{
+			passCounter:     passCounter,
+			droppedRecently: syncx.NewAtomicBool(),
+		}
+		assert.Equal(t, int64(1000), shedder.maxPass())
 
-	// default max pass is equal to 1.
-	passCounter = newRollingWindow()
-	shedder = &adaptiveShedder{
-		passCounter:     passCounter,
-		droppedRecently: syncx.NewAtomicBool(),
-	}
-	assert.Equal(t, int64(1), shedder.maxPass())
+		// default max pass is equal to 1.
+		passCounter = newRollingWindow()
+		shedder = &adaptiveShedder{
+			passCounter:     passCounter,
+			droppedRecently: syncx.NewAtomicBool(),
+		}
+		assert.Equal(t, int64(1), shedder.maxPass())
+	})
 }
 
 func TestAdaptiveShedderMinRt(t *testing.T) {
-	rtCounter := newRollingWindow()
-	for i := 0; i < 10; i++ {
-		if i > 0 {
-			time.Sleep(bucketDuration)
+	synctest.Test(t, func(t *testing.T) {
+		rtCounter := newRollingWindow()
+		for i := 0; i < 10; i++ {
+			if i > 0 {
+				time.Sleep(bucketDuration)
+			}
+			for j := i*10 + 1; j <= i*10+10; j++ {
+				rtCounter.Add(int64(j))
+			}
 		}
-		for j := i*10 + 1; j <= i*10+10; j++ {
-			rtCounter.Add(int64(j))
+		shedder := &adaptiveShedder{
+			rtCounter: rtCounter,
 		}
-	}
-	shedder := &adaptiveShedder{
-		rtCounter: rtCounter,
-	}
-	assert.Equal(t, float64(6), shedder.minRt())
+		assert.Equal(t, float64(6), shedder.minRt())
 
-	// default max min rt is equal to maxFloat64.
-	rtCounter = newRollingWindow()
-	shedder = &adaptiveShedder{
-		rtCounter:       rtCounter,
-		droppedRecently: syncx.NewAtomicBool(),
-	}
-	assert.Equal(t, defaultMinRt, shedder.minRt())
+		// default max min rt is equal to maxFloat64.
+		rtCounter = newRollingWindow()
+		shedder = &adaptiveShedder{
+			rtCounter:       rtCounter,
+			droppedRecently: syncx.NewAtomicBool(),
+		}
+		assert.Equal(t, defaultMinRt, shedder.minRt())
+	})
 }
 
 func TestAdaptiveShedderMaxFlight(t *testing.T) {
-	passCounter := newRollingWindow()
-	rtCounter := newRollingWindow()
-	for i := 0; i < 10; i++ {
-		if i > 0 {
-			time.Sleep(bucketDuration)
+	synctest.Test(t, func(t *testing.T) {
+		passCounter := newRollingWindow()
+		rtCounter := newRollingWindow()
+		for i := 0; i < 10; i++ {
+			if i > 0 {
+				time.Sleep(bucketDuration)
+			}
+			passCounter.Add(int64((i + 1) * 100))
+			for j := i*10 + 1; j <= i*10+10; j++ {
+				rtCounter.Add(int64(j))
+			}
 		}
-		passCounter.Add(int64((i + 1) * 100))
-		for j := i*10 + 1; j <= i*10+10; j++ {
-			rtCounter.Add(int64(j))
+		shedder := &adaptiveShedder{
+			passCounter:     passCounter,
+			rtCounter:       rtCounter,
+			windowScale:     windowFactor,
+			droppedRecently: syncx.NewAtomicBool(),
 		}
-	}
-	shedder := &adaptiveShedder{
-		passCounter:     passCounter,
-		rtCounter:       rtCounter,
-		windowScale:     windowFactor,
-		droppedRecently: syncx.NewAtomicBool(),
-	}
-	assert.Equal(t, float64(54), shedder.maxFlight())
+		assert.Equal(t, float64(54), shedder.maxFlight())
+	})
 }
 
 func TestAdaptiveShedderShouldDrop(t *testing.T) {
-	logx.Disable()
-	passCounter := newRollingWindow()
-	rtCounter := newRollingWindow()
-	for i := 0; i < 10; i++ {
-		if i > 0 {
-			time.Sleep(bucketDuration)
+	synctest.Test(t, func(t *testing.T) {
+		logx.Disable()
+		passCounter := newRollingWindow()
+		rtCounter := newRollingWindow()
+		for i := 0; i < 10; i++ {
+			if i > 0 {
+				time.Sleep(bucketDuration)
+			}
+			passCounter.Add(int64((i + 1) * 100))
+			for j := i*10 + 1; j <= i*10+10; j++ {
+				rtCounter.Add(int64(j))
+			}
 		}
-		passCounter.Add(int64((i + 1) * 100))
-		for j := i*10 + 1; j <= i*10+10; j++ {
-			rtCounter.Add(int64(j))
+		shedder := &adaptiveShedder{
+			passCounter:     passCounter,
+			rtCounter:       rtCounter,
+			windowScale:     windowFactor,
+			overloadTime:    syncx.NewAtomicDuration(),
+			droppedRecently: syncx.NewAtomicBool(),
 		}
-	}
-	shedder := &adaptiveShedder{
-		passCounter:     passCounter,
-		rtCounter:       rtCounter,
-		windowScale:     windowFactor,
-		overloadTime:    syncx.NewAtomicDuration(),
-		droppedRecently: syncx.NewAtomicBool(),
-	}
-	// cpu >=  800, inflight < maxPass
-	systemOverloadChecker = func(int64) bool {
-		return true
-	}
-	shedder.avgFlying = 50
-	assert.False(t, shedder.shouldDrop())
+		// cpu >=  800, inflight < maxPass
+		systemOverloadChecker = func(int64) bool {
+			return true
+		}
+		shedder.avgFlying = 50
+		assert.False(t, shedder.shouldDrop())
 
-	// cpu >=  800, inflight > maxPass
-	shedder.avgFlying = 80
-	// because of the overloadFactor, so we need to make sure maxFlight is greater than flying
-	shedder.flying = int64(shedder.maxFlight()*shedder.overloadFactor()) - 5
-	assert.False(t, shedder.shouldDrop())
+		// cpu >=  800, inflight > maxPass
+		shedder.avgFlying = 80
+		// because of the overloadFactor, so we need to make sure maxFlight is greater than flying
+		shedder.flying = int64(shedder.maxFlight()*shedder.overloadFactor()) - 5
+		assert.False(t, shedder.shouldDrop())
 
-	// cpu >=  800, inflight > maxPass
-	shedder.avgFlying = 80
-	shedder.flying = 80
-	assert.True(t, shedder.shouldDrop())
+		// cpu >=  800, inflight > maxPass
+		shedder.avgFlying = 80
+		shedder.flying = 80
+		assert.True(t, shedder.shouldDrop())
 
-	// cpu < 800, inflight > maxPass
-	systemOverloadChecker = func(int64) bool {
-		return false
-	}
-	shedder.avgFlying = 80
-	assert.False(t, shedder.shouldDrop())
+		// cpu < 800, inflight > maxPass
+		systemOverloadChecker = func(int64) bool {
+			return false
+		}
+		shedder.avgFlying = 80
+		assert.False(t, shedder.shouldDrop())
 
-	// cpu >=  800, inflight < maxPass
-	systemOverloadChecker = func(int64) bool {
-		return true
-	}
-	shedder.avgFlying = 80
-	shedder.flying = 80
-	_, err := shedder.Allow()
-	assert.NotNil(t, err)
+		// cpu >=  800, inflight < maxPass
+		systemOverloadChecker = func(int64) bool {
+			return true
+		}
+		shedder.avgFlying = 80
+		shedder.flying = 80
+		_, err := shedder.Allow()
+		assert.NotNil(t, err)
+	})
 }
 
 func TestAdaptiveShedderStillHot(t *testing.T) {
-	logx.Disable()
-	passCounter := newRollingWindow()
-	rtCounter := newRollingWindow()
-	for i := 0; i < 10; i++ {
-		if i > 0 {
-			time.Sleep(bucketDuration)
+	synctest.Test(t, func(t *testing.T) {
+		logx.Disable()
+		passCounter := newRollingWindow()
+		rtCounter := newRollingWindow()
+		for i := 0; i < 10; i++ {
+			if i > 0 {
+				time.Sleep(bucketDuration)
+			}
+			passCounter.Add(int64((i + 1) * 100))
+			for j := i*10 + 1; j <= i*10+10; j++ {
+				rtCounter.Add(int64(j))
+			}
 		}
-		passCounter.Add(int64((i + 1) * 100))
-		for j := i*10 + 1; j <= i*10+10; j++ {
-			rtCounter.Add(int64(j))
+		shedder := &adaptiveShedder{
+			passCounter:     passCounter,
+			rtCounter:       rtCounter,
+			windowScale:     windowFactor,
+			overloadTime:    syncx.NewAtomicDuration(),
+			droppedRecently: syncx.ForAtomicBool(true),
 		}
-	}
-	shedder := &adaptiveShedder{
-		passCounter:     passCounter,
-		rtCounter:       rtCounter,
-		windowScale:     windowFactor,
-		overloadTime:    syncx.NewAtomicDuration(),
-		droppedRecently: syncx.ForAtomicBool(true),
-	}
-	assert.False(t, shedder.stillHot())
-	shedder.overloadTime.Set(-coolOffDuration * 2)
-	assert.False(t, shedder.stillHot())
-	shedder.droppedRecently.Set(true)
-	shedder.overloadTime.Set(timex.Now())
-	assert.True(t, shedder.stillHot())
+		assert.False(t, shedder.stillHot())
+		shedder.overloadTime.Set(timex.Now() - coolOffDuration*2)
+		assert.False(t, shedder.stillHot())
+		shedder.droppedRecently.Set(true)
+		shedder.overloadTime.Set(timex.Now())
+		assert.True(t, shedder.stillHot())
+	})
 }
 
 func BenchmarkAdaptiveShedder_Allow(b *testing.B) {
@@ -222,8 +235,7 @@ func BenchmarkAdaptiveShedder_Allow(b *testing.B) {
 			}
 		}
 
-		b.ResetTimer()
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			p, err := shedder.Allow()
 			if err == nil {
 				p.Pass()
@@ -260,7 +272,7 @@ func BenchmarkMaxFlight(b *testing.B) {
 		droppedRecently: syncx.NewAtomicBool(),
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = shedder.maxFlight()
 	}
 }

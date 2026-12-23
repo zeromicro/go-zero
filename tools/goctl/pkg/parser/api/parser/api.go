@@ -1,11 +1,13 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/lang"
+	"github.com/zeromicro/go-zero/tools/goctl/api/spec"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/ast"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/importstack"
 	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/placeholder"
@@ -34,6 +36,13 @@ func convert2API(a *ast.AST, importSet map[string]lang.PlaceholderType, is *impo
 	api.importManager = is
 	api.importSet = importSet
 	api.Filename = a.Filename
+	if len(a.Stmts) == 0 {
+		return nil, &token.Diagnostic{
+			Pos:     token.Position{Filename: a.Filename},
+			Code:    "input",
+			Message: fmt.Sprintf("filename: %s, missing input", a.Filename),
+		}
+	}
 	one := a.Stmts[0]
 	syntax, ok := one.(*ast.SyntaxStmt)
 	if !ok {
@@ -121,7 +130,8 @@ func (api *API) checkServiceStmt() error {
 	f := newFilter()
 	serviceNameChecker := f.addCheckItem(api.Filename, "service name expression")
 	handlerChecker := f.addCheckItem(api.Filename, "handler expression")
-	pathChecker := f.addCheckItem(api.Filename, "path expression")
+	routes := make(map[string]string)
+	var routeErrors errorManager
 	var serviceName = map[string]string{}
 	for _, v := range api.ServiceStmts {
 		name := strings.TrimSuffix(v.Name.Format(""), "-api")
@@ -138,18 +148,23 @@ func (api *API) checkServiceStmt() error {
 		)
 		for _, item := range v.Routes {
 			handlerChecker.checkNodeWithPrefix(group, item.AtHandler.Name)
-			path := fmt.Sprintf("[%s]:%s", prefix, item.Route.Format(""))
-			pathChecker.check(
-				ast.NewTokenNode(
-					token.Token{
-						Text:     path,
-						Position: item.Route.Pos(),
-					},
-				),
-			)
+
+			// The router identifies an endpoint by method and resolved path alone.
+			route := item.Route
+			key := strings.ToUpper(route.Method.Token.Text) + " " + spec.JoinRoutePath(prefix, route.Path.Format(""))
+			handler := item.AtHandler.Name.Token.Text
+			if first, ok := routes[key]; ok {
+				routeErrors.add(&token.Diagnostic{
+					Pos:     route.Pos(),
+					Code:    "duplicate_route",
+					Message: fmt.Sprintf("%s duplicate route %s registered by %s and %s", route.Pos(), key, first, handler),
+				})
+				continue
+			}
+			routes[key] = handler
 		}
 	}
-	return f.error()
+	return errors.Join(f.error(), routeErrors.error())
 }
 
 func (api *API) checkTypeStmt() error {
@@ -209,7 +224,11 @@ func (api *API) checkTypeExprContext(declareContext map[string]placeholder.Type,
 		}
 		_, ok := declareContext[val.Base.Token.Text]
 		if !ok {
-			return ast.SyntaxError(val.Base.Pos(), "unresolved type <%s>", val.Base.Token.Text)
+			return &token.Diagnostic{
+				Pos:     val.Base.Pos(),
+				Code:    "undefined_type",
+				Message: fmt.Sprintf("syntax error: %s unresolved type <%s>", val.Base.Pos(), val.Base.Token.Text),
+			}
 		}
 		return nil
 	case *ast.MapDataType:
@@ -265,20 +284,37 @@ func (api *API) parseImportedAPI(imports []ast.ImportStmt) ([]*API, error) {
 		return list, nil
 	}
 
-	var importValueSet = map[string]token.Token{}
+	// Keep declaration order. A map iteration made the merge (and later
+	// group order) depend on randomized map walk when several imports
+	// share the same @server group.
+	type importRef struct {
+		path string
+		tok  token.Token
+	}
+	var importList []importRef
+	seen := make(map[string]struct{})
+	addImport := func(tok token.Token) {
+		impPath := strings.ReplaceAll(tok.Text, `"`, "")
+		if _, ok := seen[impPath]; ok {
+			return
+		}
+		seen[impPath] = struct{}{}
+		importList = append(importList, importRef{path: impPath, tok: tok})
+	}
 	for _, imp := range imports {
 		switch val := imp.(type) {
 		case *ast.ImportLiteralStmt:
-			importValueSet[strings.ReplaceAll(val.Value.Token.Text, `"`, "")] = val.Value.Token
+			addImport(val.Value.Token)
 		case *ast.ImportGroupStmt:
 			for _, v := range val.Values {
-				importValueSet[strings.ReplaceAll(v.Token.Text, `"`, "")] = v.Token
+				addImport(v.Token)
 			}
 		}
 	}
 
 	dir := filepath.Dir(api.Filename)
-	for impPath, tok := range importValueSet {
+	for _, ref := range importList {
+		impPath, tok := ref.path, ref.tok
 		if !filepath.IsAbs(impPath) {
 			impPath = filepath.Join(dir, impPath)
 		}

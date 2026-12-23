@@ -10,11 +10,7 @@ import (
 
 const factor = 10
 
-var (
-	ErrRunnerClosed = errors.New("runner closed")
-
-	bufSize = runtime.NumCPU() * factor
-)
+var ErrRunnerClosed = errors.New("runner closed")
 
 // StableRunner is a runner that guarantees messages are taken out with the pushed order.
 // This runner is typically useful for Kafka consumers with parallel processing.
@@ -30,13 +26,33 @@ type StableRunner[I, O any] struct {
 	done   chan struct{}
 }
 
-// NewStableRunner returns a new StableRunner with given message processor fn.
-func NewStableRunner[I, O any](fn func(I) O) *StableRunner[I, O] {
+// StableRunnerOption configures a StableRunner.
+type StableRunnerOption func(*stableRunnerOptions)
+
+type stableRunnerOptions struct {
+	workers int
+}
+
+// WithWorkers sets the maximum number of concurrent StableRunner workers.
+// Values less than one select a single worker.
+func WithWorkers(workers int) StableRunnerOption {
+	return func(opts *stableRunnerOptions) {
+		opts.workers = max(1, workers)
+	}
+}
+
+// NewStableRunner returns a StableRunner with one worker per logical CPU by default.
+func NewStableRunner[I, O any](fn func(I) O, opts ...StableRunnerOption) *StableRunner[I, O] {
+	options := stableRunnerOptions{workers: runtime.NumCPU()}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	ring := make([]*struct {
 		value chan O
 		lock  sync.Mutex
-	}, bufSize)
-	for i := 0; i < bufSize; i++ {
+	}, options.workers*factor)
+	for i := range ring {
 		ring[i] = &struct {
 			value chan O
 			lock  sync.Mutex
@@ -48,7 +64,7 @@ func NewStableRunner[I, O any](fn func(I) O) *StableRunner[I, O] {
 	return &StableRunner[I, O]{
 		handle: fn,
 		ring:   ring,
-		runner: NewTaskRunner(runtime.NumCPU()),
+		runner: NewTaskRunner(options.workers),
 		done:   make(chan struct{}),
 	}
 }
@@ -59,7 +75,7 @@ func (r *StableRunner[I, O]) Get() (O, error) {
 	defer atomic.AddUint64(&r.consumedIndex, 1)
 
 	index := atomic.LoadUint64(&r.consumedIndex)
-	offset := index % uint64(bufSize)
+	offset := index % uint64(len(r.ring))
 	holder := r.ring[offset]
 
 	select {
@@ -83,7 +99,7 @@ func (r *StableRunner[I, O]) Push(v I) error {
 		return ErrRunnerClosed
 	default:
 		index := atomic.AddUint64(&r.writtenIndex, 1)
-		offset := (index - 1) % uint64(bufSize)
+		offset := (index - 1) % uint64(len(r.ring))
 		holder := r.ring[offset]
 		holder.lock.Lock()
 		r.runner.Schedule(func() {

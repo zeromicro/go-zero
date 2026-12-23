@@ -2,7 +2,6 @@ package fx
 
 import (
 	"sort"
-	"sync"
 
 	"github.com/zeromicro/go-zero/core/collection"
 	"github.com/zeromicro/go-zero/core/lang"
@@ -473,25 +472,18 @@ func (s Stream) walkLimited(fn WalkFunc, option *rxOptions) Stream {
 	pipe := make(chan any, option.workers)
 
 	go func() {
-		var wg sync.WaitGroup
+		group := threading.NewRoutineGroup()
 		pool := make(chan lang.PlaceholderType, option.workers)
 
 		for item := range s.source {
 			pool <- lang.Placeholder
-			wg.Add(1)
-
-			// better to safely run caller defined method
-			threading.GoSafe(func() {
-				defer func() {
-					wg.Done()
-					<-pool
-				}()
-
+			group.RunSafe(func() {
+				defer func() { <-pool }()
 				fn(item, pipe)
 			})
 		}
 
-		wg.Wait()
+		group.Wait()
 		close(pipe)
 	}()
 
@@ -502,18 +494,15 @@ func (s Stream) walkUnlimited(fn WalkFunc, option *rxOptions) Stream {
 	pipe := make(chan any, option.workers)
 
 	go func() {
-		var wg sync.WaitGroup
+		group := threading.NewRoutineGroup()
 
 		for item := range s.source {
-			wg.Add(1)
-			// better to safely run caller defined method
-			threading.GoSafe(func() {
-				defer wg.Done()
+			group.RunSafe(func() {
 				fn(item, pipe)
 			})
 		}
 
-		wg.Wait()
+		group.Wait()
 		close(pipe)
 	}()
 

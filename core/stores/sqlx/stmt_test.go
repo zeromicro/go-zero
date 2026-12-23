@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -83,20 +83,21 @@ func TestStmt_exec(t *testing.T) {
 			fn := fn
 			t.Run(test.name, func(t *testing.T) {
 				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					res, err := fn(test.args...)
+					if test.hasError {
+						assert.NotNil(t, err)
+						return
+					}
 
-				res, err := fn(test.args...)
-				if test.hasError {
-					assert.NotNil(t, err)
-					return
-				}
-
-				assert.Nil(t, err)
-				lastInsertId, err := res.LastInsertId()
-				assert.Nil(t, err)
-				assert.Equal(t, test.lastInsertId, lastInsertId)
-				rowsAffected, err := res.RowsAffected()
-				assert.Nil(t, err)
-				assert.Equal(t, test.rowsAffected, rowsAffected)
+					assert.Nil(t, err)
+					lastInsertId, err := res.LastInsertId()
+					assert.Nil(t, err)
+					assert.Equal(t, test.lastInsertId, lastInsertId)
+					rowsAffected, err := res.RowsAffected()
+					assert.Nil(t, err)
+					assert.Equal(t, test.rowsAffected, rowsAffected)
+				})
 			})
 		}
 	}
@@ -163,14 +164,15 @@ func TestStmt_query(t *testing.T) {
 			fn := fn
 			t.Run(test.name, func(t *testing.T) {
 				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					err := fn(test.args...)
+					if test.hasError {
+						assert.NotNil(t, err)
+						return
+					}
 
-				err := fn(test.args...)
-				if test.hasError {
 					assert.NotNil(t, err)
-					return
-				}
-
-				assert.NotNil(t, err)
+				})
 			})
 		}
 	}
@@ -292,21 +294,38 @@ func TestStmtBreaker(t *testing.T) {
 }
 
 func TestQueryRowsScanTimeout(t *testing.T) {
-	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
-		rows := sqlmock.NewRows([]string{"foo"})
-		for i := 0; i < 10000; i++ {
-			rows = rows.AddRow("bar" + strconv.Itoa(i))
-		}
-		mock.ExpectQuery("any").WillReturnRows(rows)
-		var val []struct {
-			Foo string
-		}
-		conn := NewSqlConnFromDB(db)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*2)
-		err := conn.QueryRowsCtx(ctx, &val, "any")
-		assert.ErrorIs(t, err, context.DeadlineExceeded)
-		cancel()
+	synctest.Test(t, func(t *testing.T) {
+		dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+			rows := sqlmock.NewRows([]string{"foo"}).AddRow("first").AddRow("second")
+			mock.ExpectQuery("any").WillReturnRows(rows)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			conn := NewSqlConnFromDB(db).(*commonSqlConn)
+			var values []struct{ Foo string }
+			err := conn.queryRows(ctx, func(result *sql.Rows) error {
+				return unmarshalRows(&values, slowRows{result, ctx}, true)
+			}, "any")
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			if assert.Len(t, values, 1) {
+				assert.Equal(t, "first", values[0].Foo)
+			}
+		})
 	})
+}
+
+type slowRows struct {
+	*sql.Rows
+	ctx context.Context
+}
+
+func (r slowRows) Scan(dest ...any) error {
+	if err := r.Rows.Scan(dest...); err != nil {
+		return err
+	}
+	// Expire the query between rows, after Scan releases its read lock.
+	<-r.ctx.Done()
+	synctest.Wait()
+	return nil
 }
 
 type mockedSessionConn struct {

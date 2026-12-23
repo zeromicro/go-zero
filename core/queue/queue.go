@@ -53,7 +53,9 @@ type (
 	}
 )
 
-// NewQueue returns a Queue.
+// NewQueue defaults to one producer and two consumers per logical CPU.
+// For CPU-bound work, use SetNumProducer and SetNumConsumer before Start
+// to size the pools based on runtime.GOMAXPROCS(0).
 func NewQueue(producerFactory ProducerFactory, consumerFactory ConsumerFactory) *Queue {
 	q := &Queue{
 		metrics:              stat.NewMetrics(queueName),

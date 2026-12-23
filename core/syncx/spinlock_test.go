@@ -5,7 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/lang"
@@ -35,9 +34,8 @@ func TestSpinLockRace(t *testing.T) {
 	go func() {
 		wait.Done()
 	}()
-	time.Sleep(time.Millisecond * 100)
-	lock.Unlock()
 	wait.Wait()
+	lock.Unlock()
 	assert.True(t, lock.TryLock())
 }
 

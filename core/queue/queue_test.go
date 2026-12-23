@@ -2,11 +2,9 @@ package queue
 
 import (
 	"errors"
-	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -25,6 +23,7 @@ func TestQueue(t *testing.T) {
 	}, func() (Consumer, error) {
 		return consumer, nil
 	})
+	producer.quit = q.quit
 	q.AddListener(new(mockedListener))
 	q.SetName("mockqueue")
 	q.SetNumConsumer(consumers)
@@ -40,26 +39,29 @@ func TestQueue(t *testing.T) {
 }
 
 func TestQueue_Broadcast(t *testing.T) {
-	producer := newMockedProducer(math.MaxInt32)
+	producer := newMockedProducer(0)
+	var ready sync.WaitGroup
+	ready.Add(consumers)
 	consumer := newMockedConsumer()
 	consumer.wait.Add(consumers)
 	q := NewQueue(func() (Producer, error) {
 		return producer, nil
 	}, func() (Consumer, error) {
+		ready.Done()
 		return consumer, nil
 	})
+	producer.quit = q.quit
 	q.AddListener(new(mockedListener))
 	q.SetName("mockqueue")
 	q.SetNumConsumer(consumers)
 	q.SetNumProducer(1)
-	go func() {
-		time.Sleep(time.Millisecond * 100)
-		q.Stop()
-	}()
-	go q.Start()
-	time.Sleep(time.Millisecond * 50)
+	var wg sync.WaitGroup
+	wg.Go(q.Start)
+	ready.Wait()
 	q.Broadcast("message")
 	consumer.wait.Wait()
+	q.Stop()
+	wg.Wait()
 	assert.Equal(t, int32(consumers), atomic.LoadInt32(&consumer.events))
 }
 
@@ -72,6 +74,7 @@ func TestQueue_PauseResume(t *testing.T) {
 	}, func() (Consumer, error) {
 		return consumer, nil
 	})
+	producer.quit = q.quit
 	q.AddListener(new(mockedListener))
 	q.SetName("mockqueue")
 	q.SetNumConsumer(consumers)
@@ -98,6 +101,7 @@ func TestQueue_ConsumeError(t *testing.T) {
 	}, func() (Consumer, error) {
 		return consumer, nil
 	})
+	producer.quit = q.quit
 	q.AddListener(new(mockedListener))
 	q.SetName("mockqueue")
 	q.SetNumConsumer(consumers)
@@ -133,6 +137,7 @@ func (c *mockedConsumer) OnEvent(any) {
 }
 
 type mockedProducer struct {
+	quit     <-chan struct{}
 	total    int32
 	count    int32
 	listener ProduceListener
@@ -156,7 +161,7 @@ func (p *mockedProducer) Produce() (string, bool) {
 		return "item", true
 	}
 
-	time.Sleep(time.Second)
+	<-p.quit
 	return "", false
 }
 

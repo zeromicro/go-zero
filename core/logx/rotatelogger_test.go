@@ -569,12 +569,12 @@ func BenchmarkRotateLogger(b *testing.B) {
 	}()
 
 	b.Run("daily rotate rule", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			dailyRotateRuleLogger.write([]byte("testing\ntesting\n"))
 		}
 	})
 	b.Run("size limit rotate rule", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
+		for b.Loop() {
 			sizeLimitRotateRuleLogger.write([]byte("testing\ntesting\n"))
 		}
 	})

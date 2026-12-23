@@ -213,33 +213,9 @@ func TestServerStartActual(t *testing.T) {
 
 	server := NewMcpServer(c)
 
-	// Start server in goroutine
-	go func() {
-		server.Start() // This blocks until Stop() is called
-	}()
-
-	// Give server time to start
-	time.Sleep(300 * time.Millisecond)
-
-	// Make a test request to the SSE endpoint to trigger the handler callback
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:19080/sse", nil)
-	if err == nil {
-		req.Header.Set("Accept", "text/event-stream")
-		resp, err := client.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			// Server is responding - this proves Start() worked
-			// and the SSE handler callback was called
-			assert.True(t, resp.StatusCode == http.StatusOK || resp.StatusCode > 0)
-		}
-	}
-
-	// Stop the server
-	server.Stop()
-
-	// Give it time to shutdown
-	time.Sleep(100 * time.Millisecond)
+	go server.Start()
+	t.Cleanup(server.Stop)
+	waitForServerReady(t, "http://127.0.0.1:19080/sse", 2*time.Second)
 }
 
 func TestServerStartStreamable(t *testing.T) {
@@ -256,45 +232,20 @@ func TestServerStartStreamable(t *testing.T) {
 
 	server := NewMcpServer(c)
 
-	// Start server in goroutine
-	go func() {
-		server.Start()
-	}()
+	go server.Start()
+	t.Cleanup(server.Stop)
+	const endpoint = "http://127.0.0.1:19081/message"
+	waitForServerReady(t, endpoint, 2*time.Second)
 
-	// Give server time to start
-	time.Sleep(300 * time.Millisecond)
-
-	// Make a GET request first (SSE connection)
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:19081/message", nil)
-	if err == nil {
-		req.Header.Set("Accept", "text/event-stream")
-		resp, err := client.Do(req)
-		if err == nil {
-			resp.Body.Close()
-			// GET request should work
-			assert.True(t, resp.StatusCode > 0)
-		}
+	body := bytes.NewBufferString(`{"jsonrpc":"2.0","method":"ping","id":1}`)
+	resp, err := client.Post(endpoint, "application/json", body)
+	if !assert.NoError(t, err) {
+		return
 	}
-
-	// Also make a POST request (for message)
-	jsonData := []byte(`{"jsonrpc":"2.0","method":"ping","id":1}`)
-	req2, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:19081/message", bytes.NewBuffer(jsonData))
-	if err == nil {
-		req2.Header.Set("Content-Type", "application/json")
-		resp, err := client.Do(req2)
-		if err == nil {
-			resp.Body.Close()
-			// POST request should also work
-			assert.True(t, resp.StatusCode > 0)
-		}
-	}
-
-	// Stop the server
-	server.Stop()
-
-	// Give it time to shutdown
-	time.Sleep(100 * time.Millisecond)
+	defer resp.Body.Close()
+	assert.NotEqual(t, http.StatusNotFound, resp.StatusCode)
+	assert.Less(t, resp.StatusCode, http.StatusInternalServerError)
 }
 
 func TestSSEHandlerCallback(t *testing.T) {
@@ -529,7 +480,7 @@ func waitForServerReady(t *testing.T, endpoint string, timeout time.Duration) {
 		resp, err := client.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
-			if resp.StatusCode > 0 {
+			if resp.StatusCode != http.StatusNotFound && resp.StatusCode < http.StatusInternalServerError {
 				return
 			}
 		}

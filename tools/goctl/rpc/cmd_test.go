@@ -54,6 +54,25 @@ func TestProtocRejectsConflictingClientFlags(t *testing.T) {
 	require.Empty(t, entries)
 }
 
+func TestProtocParseErrorPreservesExistingProject(t *testing.T) {
+	root := t.TempDir()
+	home := t.TempDir()
+	cache := filepath.Join(home, ".goctl", ".git", "templates")
+	require.NoError(t, os.MkdirAll(cache, 0755))
+	marker := filepath.Join(cache, "cached.tpl")
+	require.NoError(t, os.WriteFile(marker, []byte("cached"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "bad.proto"), []byte("package demo;"), 0644))
+
+	cmd := rpcCommand(t, root, "protoc", "bad.proto", "--go_out=.", "--go-grpc_out=.", "--zrpc_out=.",
+		"--remote="+filepath.Join(root, "templates.git"))
+	cmd.Env = append(cmd.Env, "HOME="+home, "USERPROFILE="+home)
+	output, err := cmd.CombinedOutput()
+	require.Error(t, err)
+	require.Contains(t, string(output), "rpc service not found")
+	require.NoFileExists(t, filepath.Join(root, "go.mod"))
+	require.FileExists(t, marker)
+}
+
 func TestProtocClientOnlyCompiles(t *testing.T) {
 	for _, name := range []string{"protoc", "protoc-gen-go", "protoc-gen-go-grpc"} {
 		if _, err := exec.LookPath(name); err != nil {
@@ -123,6 +142,43 @@ func TestProtocClientOnlyCompiles(t *testing.T) {
 			cmd.Env = append(os.Environ(), "GOWORK=off")
 			result, err = cmd.CombinedOutput()
 			require.NoError(t, err, "generated client must compile: %s", result)
+		})
+	}
+}
+
+func TestRPCRemoteCloneFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"new", []string{"new", "demo"}},
+		{"protoc", []string{"protoc", "demo.proto", "--go_out=pb", "--go-grpc_out=pb", "--zrpc_out=service"}},
+		{"rpc", []string{"--o", "out.proto"}},
+		{"template", []string{"template", "--o", "out.proto"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, home := t.TempDir(), t.TempDir()
+			const source = `syntax = "proto3";
+package demo;
+option go_package = "./pb";
+message Request {}
+message Reply {}
+service Demo { rpc Ping(Request) returns (Reply); }
+`
+			require.NoError(t, os.WriteFile(filepath.Join(root, "demo.proto"), []byte(source), 0644))
+			remote := filepath.Join(root, "missing.git")
+			cmd := rpcCommand(t, root, append(tc.args, "--remote="+remote)...)
+			cmd.Env = append(cmd.Env, "HOME="+home, "USERPROFILE="+home)
+			output, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			require.ErrorAs(t, err, &exit, "%s", output)
+			require.Equal(t, 1, exit.ExitCode())
+			require.Contains(t, string(output), "clone RPC templates")
+			require.NotContains(t, string(output), "Done.")
+			entries, err := os.ReadDir(root)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			require.Equal(t, "demo.proto", entries[0].Name())
 		})
 	}
 }

@@ -8,10 +8,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/discov"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -86,7 +88,7 @@ func TestMustNewServer(t *testing.T) {
 	go s.Server.Start()
 	defer s.Stop()
 
-	time.Sleep(time.Millisecond * 200)
+	waitForGateway(t, c)
 
 	resp, err := httpc.Do(context.Background(), http.MethodGet, "http://localhost:18881/deposit/100", nil)
 	assert.NoError(t, err)
@@ -171,7 +173,7 @@ func TestHttpToHttp(t *testing.T) {
 	go s.Start()
 	defer s.Stop()
 
-	time.Sleep(time.Millisecond * 200)
+	waitForGateway(t, c)
 
 	t.Run("/api/ping", func(t *testing.T) {
 		resp, err := httpc.Do(context.Background(), http.MethodGet,
@@ -287,7 +289,7 @@ func TestHttpToHttpBadUpstream(t *testing.T) {
 	go s.Start()
 	defer s.Stop()
 
-	time.Sleep(time.Millisecond * 200)
+	waitForGateway(t, c)
 
 	t.Run("/api/ping", func(t *testing.T) {
 		resp, err := httpc.Do(context.Background(), http.MethodGet,
@@ -352,6 +354,19 @@ func pingHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("pong"))
 }
 
+func waitForGateway(t *testing.T, c GatewayConf) {
+	t.Helper()
+	addr := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
+	require.Eventually(t, func() bool {
+		conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		conn.Close()
+		return true
+	}, 2*time.Second, 10*time.Millisecond, "gateway did not start on %s", addr)
+}
+
 func startTestServer(t *testing.T) *http.Server {
 	http.HandleFunc("/api/ping", pingHandler)
 
@@ -360,8 +375,10 @@ func startTestServer(t *testing.T) *http.Server {
 		Handler: http.DefaultServeMux,
 	}
 
+	listener, err := net.Listen("tcp", server.Addr)
+	require.NoError(t, err)
 	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			t.Errorf("failed to start server: %v", err)
 		}
 	}()

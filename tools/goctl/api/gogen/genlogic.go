@@ -24,10 +24,10 @@ var (
 	sseLogicTemplate string
 )
 
-func genLogic(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genLogic(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	for _, g := range api.Service.Groups {
 		for _, r := range g.Routes {
-			err := genLogicByRoute(dir, rootPkg, projectPkg, cfg, g, r)
+			err := out.genLogicByRoute(rootPkg, projectPkg, cfg, g, r)
 			if err != nil {
 				return err
 			}
@@ -36,7 +36,7 @@ func genLogic(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.Api
 	return nil
 }
 
-func genLogicByRoute(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
+func (out *generator) genLogicByRoute(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
 	logic := getLogicName(route)
 	goFile, err := format.FileNamingFormat(cfg.NamingFormat, logic)
 	if err != nil {
@@ -76,8 +76,7 @@ func genLogicByRoute(dir, rootPkg, projectPkg string, cfg *config.Config, group 
 		}
 	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
 		subdir:          subDir,
 		filename:        goFile + ".go",
 		templateName:    "logicTemplate",
@@ -101,16 +100,7 @@ func genLogicByRoute(dir, rootPkg, projectPkg string, cfg *config.Config, group 
 }
 
 func getLogicFolderPath(group spec.Group, route spec.Route) string {
-	folder := route.GetAnnotation(groupProperty)
-	if len(folder) == 0 {
-		folder = group.GetAnnotation(groupProperty)
-		if len(folder) == 0 {
-			return logicDir
-		}
-	}
-	folder = strings.TrimPrefix(folder, "/")
-	folder = strings.TrimSuffix(folder, "/")
-	return path.Join(logicDir, folder)
+	return path.Join(logicDir, routeGroup(group, route))
 }
 
 func genLogicImports(route spec.Route, parentPkg string) string {

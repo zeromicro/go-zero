@@ -154,7 +154,14 @@ func (a *Analyzer) convert2Spec() error {
 		groups = append(groups, v)
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
-		return groups[i].Annotation.Properties[groupKeyText] < groups[j].Annotation.Properties[groupKeyText]
+		gi := groups[i].Annotation.Properties[groupKeyText]
+		gj := groups[j].Annotation.Properties[groupKeyText]
+		if gi != gj {
+			return gi < gj
+		}
+		// Same @server group: keep output stable by prefix (import
+		// order alone is not enough if groups are later reshuffled).
+		return groups[i].Annotation.Properties[atServerPrefixKey] < groups[j].Annotation.Properties[atServerPrefixKey]
 	})
 	a.spec.Service.Groups = groups
 
@@ -247,7 +254,9 @@ func (a *Analyzer) fillService() error {
 		sse := group.GetAnnotation("sse") == "true"
 		for _, astRoute := range item.Routes {
 			head, leading := astRoute.CommentGroup()
+			pos := astRoute.Route.Method.Token.Position
 			route := spec.Route{
+				Source:  spec.RouteSource{File: pos.Filename, Line: pos.Line},
 				Method:  astRoute.Route.Method.Token.Text,
 				Path:    astRoute.Route.Path.Format(""),
 				Doc:     head.List(),
@@ -487,7 +496,11 @@ func (a *Analyzer) getType(expr *ast.BodyStmt, req bool) (spec.Type, error) {
 	} else {
 		tp, err = a.findDefinedType(body.Value.Token.Text)
 		if err != nil {
-			return nil, err
+			return nil, &token.Diagnostic{
+				Pos:     body.Value.Pos(),
+				Code:    "undefined_type",
+				Message: err.Error(),
+			}
 		}
 	}
 	if body.LBrack != nil {

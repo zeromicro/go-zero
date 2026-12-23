@@ -1030,7 +1030,7 @@ func BenchmarkPatRouter(b *testing.B) {
 	}))
 	w := &mockedResponseWriter{}
 	r, _ := http.NewRequest(http.MethodGet, "/api/a/b", nil)
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		router.ServeHTTP(w, r)
 	}
 }

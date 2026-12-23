@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/gen"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
@@ -136,5 +138,36 @@ func Test_parseTableList(t *testing.T) {
 	for v, expected := range matchTestData {
 		actual := patterns.Match(v)
 		assert.Equal(t, expected, actual)
+	}
+}
+
+func TestDDLModelFilenameCollision(t *testing.T) {
+	const first = "CREATE TABLE user_role (id bigint NOT NULL AUTO_INCREMENT, PRIMARY KEY (id));\n"
+	const second = "CREATE TABLE userrole (id bigint NOT NULL AUTO_INCREMENT, PRIMARY KEY (id));\n"
+	for _, tc := range []struct {
+		name  string
+		files []string
+	}{
+		{"one file", []string{first + second}},
+		{"multiple files", []string{second, first}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, dir := t.TempDir(), t.TempDir()
+			for i, ddl := range tc.files {
+				require.NoError(t, os.WriteFile(filepath.Join(src, strconv.Itoa(i)+".sql"), []byte(ddl), 0644))
+			}
+			arg := ddlArg{src: filepath.Join(src, "*.sql"), dir: dir, cfg: cfg}
+			require.EqualError(t, fromDDL(arg), `tables "user_role" and "userrole" generate the same file "userrolemodel_gen.go"`)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Empty(t, entries)
+
+			arg.cfg = &config.Config{NamingFormat: "go_zero"}
+			require.NoError(t, fromDDL(arg))
+			for _, stem := range []string{"user_role_model", "userrole_model"} {
+				require.FileExists(t, filepath.Join(dir, stem+".go"))
+				require.FileExists(t, filepath.Join(dir, stem+"_gen.go"))
+			}
+		})
 	}
 }

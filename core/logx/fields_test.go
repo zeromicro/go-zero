@@ -95,7 +95,7 @@ func BenchmarkAtomicValue(b *testing.B) {
 	}
 	container.Store(&vals)
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		val := container.Load()
 		if val != nil {
 			_ = *val.(*[]LogField)
@@ -113,7 +113,7 @@ func BenchmarkRWMutex(b *testing.B) {
 		Field("e", "f"),
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		lock.RLock()
 		_ = vals
 		lock.RUnlock()

@@ -40,14 +40,11 @@ func TestDoGenProjectWithModule_Integration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create temporary directory
-			tempDir, err := os.MkdirTemp("", "goctl-api-module-test-*")
-			require.NoError(t, err)
-			defer os.RemoveAll(tempDir)
+			tempDir := t.TempDir()
 
 			// Create service directory
 			serviceDir := filepath.Join(tempDir, tt.serviceName)
-			err = os.MkdirAll(serviceDir, 0755)
+			err := os.MkdirAll(serviceDir, 0755)
 			require.NoError(t, err)
 
 			// Create a simple API file for testing
@@ -144,15 +141,8 @@ func TestCreateServiceCommand_Integration(t *testing.T) {
 				return
 			}
 
-			// Create temporary directory
-			tempDir, err := os.MkdirTemp("", "goctl-create-service-test-*")
-			require.NoError(t, err)
-			defer os.RemoveAll(tempDir)
-
-			// Change to temp directory
-			oldDir, _ := os.Getwd()
-			defer os.Chdir(oldDir)
-			os.Chdir(tempDir)
+			tempDir := t.TempDir()
+			t.Chdir(tempDir)
 
 			// Set the module variable as the command would
 			VarStringModule = tt.moduleName
@@ -162,7 +152,7 @@ func TestCreateServiceCommand_Integration(t *testing.T) {
 			serviceDir := filepath.Join(tempDir, tt.serviceName)
 
 			// Simulate what CreateServiceCommand does - create API file and call DoGenProjectWithModule
-			err = os.MkdirAll(serviceDir, 0755)
+			err := os.MkdirAll(serviceDir, 0755)
 			require.NoError(t, err)
 
 			// Create API file

@@ -200,8 +200,7 @@ func BenchmarkQueueGrowth(b *testing.B) {
 			}
 
 			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				queue := NewQueue(test.size)
 				for _, element := range elements {
 					queue.Put(element)
@@ -238,8 +237,7 @@ func BenchmarkQueueWrappedGrowth(b *testing.B) {
 			}
 
 			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				queue := NewQueue(test.size)
 				for _, element := range elements {
 					queue.Put(element)

@@ -1,69 +1,51 @@
 package syncx
 
 import (
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestTimeoutCondWait(t *testing.T) {
-	var wait sync.WaitGroup
-	cond := NewCond()
-	wait.Add(2)
-	go func() {
-		cond.Wait()
-		wait.Done()
-	}()
-	time.Sleep(time.Duration(50) * time.Millisecond)
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		cond := NewCond()
+		done := make(chan struct{})
+		go func() {
+			cond.Wait()
+			close(done)
+		}()
+		synctest.Wait()
 		cond.Signal()
-		wait.Done()
-	}()
-	wait.Wait()
+		<-done
+	})
 }
 
 func TestTimeoutCondWaitTimeout(t *testing.T) {
-	var wait sync.WaitGroup
-	cond := NewCond()
-	wait.Add(1)
-	go func() {
-		cond.WaitWithTimeout(time.Duration(500) * time.Millisecond)
-		wait.Done()
-	}()
-	wait.Wait()
+	synctest.Test(t, func(t *testing.T) {
+		remaining, ok := NewCond().WaitWithTimeout(500 * time.Millisecond)
+		assert.False(t, ok)
+		assert.Zero(t, remaining)
+	})
 }
 
 func TestTimeoutCondWaitTimeoutRemain(t *testing.T) {
-	var wait sync.WaitGroup
-	cond := NewCond()
-	wait.Add(2)
-	ch := make(chan time.Duration, 1)
-	defer close(ch)
-	timeout := time.Duration(2000) * time.Millisecond
-	go func() {
-		remainTimeout, _ := cond.WaitWithTimeout(timeout)
-		ch <- remainTimeout
-		wait.Done()
-	}()
-	sleep(200)
-	go func() {
-		cond.Signal()
-		wait.Done()
-	}()
-	wait.Wait()
-	remainTimeout := <-ch
-	assert.True(t, remainTimeout < timeout, "expect remainTimeout %v < %v", remainTimeout, timeout)
-	assert.True(t, remainTimeout >= time.Duration(200)*time.Millisecond,
-		"expect remainTimeout %v >= 200 millisecond", remainTimeout)
+	synctest.Test(t, func(t *testing.T) {
+		cond := NewCond()
+		const delay = 200 * time.Millisecond
+		go func() {
+			time.Sleep(delay)
+			cond.Signal()
+		}()
+		const timeout = 2 * time.Second
+		remaining, ok := cond.WaitWithTimeout(timeout)
+		assert.True(t, ok)
+		assert.Equal(t, timeout-delay, remaining)
+	})
 }
 
 func TestSignalNoWait(t *testing.T) {
 	cond := NewCond()
 	cond.Signal()
-}
-
-func sleep(millisecond int) {
-	time.Sleep(time.Duration(millisecond) * time.Millisecond)
 }

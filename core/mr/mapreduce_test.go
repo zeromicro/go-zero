@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,6 @@ import (
 )
 
 var errDummy = errors.New("dummy")
-
 
 func TestFinish(t *testing.T) {
 	defer goleak.VerifyNone(t)
@@ -428,26 +428,27 @@ func TestMapReduceVoid(t *testing.T) {
 
 func TestMapReduceVoidWithDelay(t *testing.T) {
 	defer goleak.VerifyNone(t)
-
-	var result []int
-	err := MapReduceVoid(func(source chan<- int) {
-		source <- 0
-		source <- 1
-	}, func(i int, writer Writer[int], cancel func(error)) {
-		if i == 0 {
-			time.Sleep(time.Millisecond * 50)
-		}
-		writer.Write(i)
-	}, func(pipe <-chan int, cancel func(error)) {
-		for item := range pipe {
-			i := item
-			result = append(result, i)
-		}
+	synctest.Test(t, func(t *testing.T) {
+		var result []int
+		err := MapReduceVoid(func(source chan<- int) {
+			source <- 0
+			source <- 1
+		}, func(i int, writer Writer[int], cancel func(error)) {
+			if i == 0 {
+				time.Sleep(time.Millisecond * 50)
+			}
+			writer.Write(i)
+		}, func(pipe <-chan int, cancel func(error)) {
+			for item := range pipe {
+				i := item
+				result = append(result, i)
+			}
+		})
+		assert.Nil(t, err)
+		assert.Equal(t, 2, len(result))
+		assert.Equal(t, 1, result[0])
+		assert.Equal(t, 0, result[1])
 	})
-	assert.Nil(t, err)
-	assert.Equal(t, 2, len(result))
-	assert.Equal(t, 1, result[0])
-	assert.Equal(t, 0, result[1])
 }
 
 func TestMapReducePanic(t *testing.T) {
@@ -620,7 +621,7 @@ func TestMapReduceWithContext(t *testing.T) {
 			cancel()
 		}
 		writer.Write(i)
-		time.Sleep(time.Millisecond)
+		<-ctx.Done()
 	}, func(pipe <-chan int, cancel func(error)) {
 		for item := range pipe {
 			i := item
@@ -645,7 +646,7 @@ func BenchmarkMapReduce(b *testing.B) {
 		writer.Write(result)
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		MapReduce(func(input chan<- int64) {
 			for j := 0; j < 2; j++ {
 				input <- int64(j)

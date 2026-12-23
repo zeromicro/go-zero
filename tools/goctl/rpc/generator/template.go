@@ -3,6 +3,7 @@ package generator
 import (
 	"fmt"
 
+	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
@@ -33,6 +34,21 @@ var templates = map[string]string{
 	serverFuncTemplateFile:    functionTemplate,
 	svcTemplateFile:           svcTemplate,
 	rpcTemplateFile:           rpcTemplateText,
+}
+
+// PrepareTemplates selects RPC templates, giving an explicit remote precedence over home.
+func PrepareTemplates(home, remote, branch string) error {
+	if remote != "" {
+		repo, err := util.CloneIntoGitHome(remote, branch)
+		if err != nil {
+			return fmt.Errorf("clone RPC templates: %w", err)
+		}
+		home = repo
+	}
+	if home != "" {
+		pathx.RegisterGoctlHome(home)
+	}
+	return nil
 }
 
 // GenTemplates is the entry for command goctl template,

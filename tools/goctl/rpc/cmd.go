@@ -5,6 +5,7 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/config"
 	"github.com/zeromicro/go-zero/tools/goctl/internal/cobrax"
 	"github.com/zeromicro/go-zero/tools/goctl/rpc/cli"
+	"github.com/zeromicro/go-zero/tools/goctl/rpc/generator"
 )
 
 var (
@@ -16,13 +17,15 @@ var (
 		return cli.RPCTemplate(false)
 	}))
 
-	newCmd    = cobrax.NewCommand("new", cobrax.WithRunE(cli.RPCNew), cobrax.WithArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)))
-	protocCmd = cobrax.NewCommand("protoc", cobrax.WithRunE(cli.ZRPC), cobrax.WithArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)))
+	inspectCmd = cobrax.NewCommand("inspect", cobrax.WithRunE(generator.InspectCommand), cobrax.WithArgs(cobra.ExactArgs(1)))
+	newCmd     = cobrax.NewCommand("new", cobrax.WithRunE(cli.RPCNew), cobrax.WithArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)))
+	protocCmd  = cobrax.NewCommand("protoc", cobrax.WithRunE(cli.ZRPC), cobrax.WithArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)))
 )
 
 func init() {
 	var (
 		rpcCmdFlags      = Cmd.Flags()
+		inspectFlags     = inspectCmd.Flags()
 		newCmdFlags      = newCmd.Flags()
 		protocCmdFlags   = protocCmd.Flags()
 		templateCmdFlags = templateCmd.Flags()
@@ -32,6 +35,13 @@ func init() {
 	rpcCmdFlags.StringVar(&cli.VarStringHome, "home")
 	rpcCmdFlags.StringVar(&cli.VarStringRemote, "remote")
 	rpcCmdFlags.StringVar(&cli.VarStringBranch, "branch")
+
+	inspectFlags.Bool("json", false, "")
+	inspectFlags.BoolP("multiple", "m", false, "")
+	inspectFlags.BoolP("client", "c", true, "")
+	inspectFlags.Bool("client-only", false, "")
+	inspectFlags.String("style", config.DefaultFormat, "")
+	inspectFlags.StringSliceP("proto_path", "I", nil, "")
 
 	newCmdFlags.StringSliceVar(&cli.VarStringSliceGoOpt, "go_opt")
 	newCmdFlags.StringSliceVar(&cli.VarStringSliceGoGRPCOpt, "go-grpc_opt")
@@ -47,6 +57,7 @@ func init() {
 	newCmdFlags.MarkHidden("go-grpc_opt")
 	newCmdFlags.BoolVarPWithDefaultValue(&cli.VarBoolClient, "client", "c", true)
 
+	protocCmdFlags.Bool("json", false, "")
 	protocCmdFlags.BoolVarP(&cli.VarBoolMultiple, "multiple", "m")
 	protocCmdFlags.StringSliceVar(&cli.VarStringSliceGoOut, "go_out")
 	protocCmdFlags.StringSliceVar(&cli.VarStringSliceGoGRPCOut, "go-grpc_out")
@@ -76,5 +87,5 @@ func init() {
 	templateCmdFlags.StringVar(&cli.VarStringRemote, "remote")
 	templateCmdFlags.StringVar(&cli.VarStringBranch, "branch")
 
-	Cmd.AddCommand(newCmd, protocCmd, templateCmd)
+	Cmd.AddCommand(inspectCmd, newCmd, protocCmd, templateCmd)
 }

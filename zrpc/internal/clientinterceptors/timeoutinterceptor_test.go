@@ -3,8 +3,8 @@ package clientinterceptors
 import (
 	"context"
 	"strconv"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -29,24 +29,24 @@ func TestTimeoutInterceptor(t *testing.T) {
 }
 
 func TestTimeoutInterceptor_timeout(t *testing.T) {
-	const timeout = time.Millisecond * 10
-	interceptor := TimeoutInterceptor(timeout)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	cc := new(grpc.ClientConn)
-	err := interceptor(ctx, "/foo", nil, nil, cc,
-		func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
-			opts ...grpc.CallOption) error {
-			defer wg.Done()
-			tm, ok := ctx.Deadline()
-			assert.True(t, ok)
-			assert.True(t, tm.Before(time.Now().Add(timeout+time.Millisecond)))
-			return nil
-		})
-	wg.Wait()
-	assert.Nil(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Millisecond * 10
+		interceptor := TimeoutInterceptor(timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		want := time.Now().Add(timeout)
+		cc := new(grpc.ClientConn)
+		err := interceptor(ctx, "/foo", nil, nil, cc,
+			func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+				opts ...grpc.CallOption) error {
+				tm, ok := ctx.Deadline()
+				assert.True(t, ok)
+				assert.Equal(t, want, tm)
+				return nil
+			})
+
+		assert.Nil(t, err)
+	})
 }
 
 func TestTimeoutInterceptor_panic(t *testing.T) {
@@ -105,35 +105,32 @@ func TestTimeoutInterceptor_TimeoutCallOption(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				interceptor := TimeoutInterceptor(tt.args.interceptorTimeout)
 
-			interceptor := TimeoutInterceptor(tt.args.interceptorTimeout)
+				cc := new(grpc.ClientConn)
+				var co []grpc.CallOption
+				if tt.args.callOptionTimeout > 0 {
+					co = append(co, WithCallTimeout(tt.args.callOptionTimeout))
+				}
 
-			cc := new(grpc.ClientConn)
-			var co []grpc.CallOption
-			if tt.args.callOptionTimeout > 0 {
-				co = append(co, WithCallTimeout(tt.args.callOptionTimeout))
-			}
+				err := interceptor(context.Background(), "/foo", nil, nil, cc,
+					func(ctx context.Context, method string, req, reply interface{}, cc *grpc.ClientConn,
+						opts ...grpc.CallOption) error {
+						timer := time.NewTimer(tt.args.runTime)
+						defer timer.Stop()
 
-			err := interceptor(context.Background(), "/foo", nil, nil, cc,
-				func(ctx context.Context, method string, req, reply interface{}, cc *grpc.ClientConn,
-					opts ...grpc.CallOption) error {
-					timer := time.NewTimer(tt.args.runTime)
-					defer timer.Stop()
-
-					select {
-					case <-timer.C:
-						return nil
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}, co...,
-			)
-			t.Logf("error: %+v", err)
-
-			assert.EqualValues(t, tt.wantErr, err)
+						select {
+						case <-timer.C:
+							return nil
+						case <-ctx.Done():
+							return ctx.Err()
+						}
+					}, co...,
+				)
+				assert.Equal(t, tt.wantErr, err)
+			})
 		})
 	}
 }

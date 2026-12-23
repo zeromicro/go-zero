@@ -42,28 +42,46 @@ type ZRpcContext struct {
 	// ProtoPaths are the directories to search for imported proto files,
 	// equivalent to protoc -I flags. When empty the directory of Src is used.
 	ProtoPaths []string
+	// Template settings are applied only after parsing the source and its imports.
+	TemplateHome   string
+	TemplateRemote string
+	TemplateBranch string
 }
 
 // Generate generates a rpc service, through the proto file,
 // code storage directory, and proto import parameters to control
 // the source file and target location of the rpc service that needs to be generated
 func (g *Generator) Generate(zctx *ZRpcContext) error {
-	if zctx.ClientOnly && !zctx.IsGenClient {
-		return errors.New("--client-only cannot be combined with --client=false")
-	}
-
 	abs, err := filepath.Abs(zctx.Output)
 	if err != nil {
 		return err
 	}
 
-	err = pathx.MkdirIfNotExist(abs)
+	proto, err := loadProto(zctx)
 	if err != nil {
 		return err
+	}
+	if _, err := g.planFiles(proto, zctx); err != nil {
+		return err
+	}
+
+	if err := PrepareTemplates(zctx.TemplateHome, zctx.TemplateRemote, zctx.TemplateBranch); err != nil {
+		return err
+	}
+
+	for _, dir := range []string{zctx.GoOutput, zctx.GrpcOutput, abs} {
+		if err := pathx.MkdirIfNotExist(dir); err != nil {
+			return err
+		}
 	}
 
 	err = g.Prepare()
 	if err != nil {
+		return err
+	}
+
+	// Let protoc resolve imports and validate the schema before creating a module or scaffold.
+	if err := g.runProtoc(zctx); err != nil {
 		return err
 	}
 
@@ -77,20 +95,12 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		return err
 	}
 
-	p := parser.NewDefaultProtoParser()
-	proto, err := p.Parse(zctx.Src, zctx.Multiple)
-	if err != nil {
-		return err
-	}
-
-	// Populate ImportedProtos so that generators can resolve dotted type references.
-	proto.ImportedProtos, err = resolveImportedProtos(zctx)
-	if err != nil {
-		return err
-	}
-
 	dirCtx, err := mkdir(projectCtx, proto, g.cfg, zctx)
 	if err != nil {
+		return err
+	}
+
+	if err := g.setPbDir(dirCtx, zctx); err != nil {
 		return err
 	}
 
@@ -99,14 +109,7 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		if err != nil {
 			return err
 		}
-	}
 
-	err = g.GenPb(dirCtx, zctx)
-	if err != nil {
-		return err
-	}
-
-	if !zctx.ClientOnly {
 		err = g.GenConfig(dirCtx, proto, g.cfg)
 		if err != nil {
 			return err
@@ -137,9 +140,23 @@ func (g *Generator) Generate(zctx *ZRpcContext) error {
 		err = g.GenCall(dirCtx, proto, g.cfg, zctx)
 	}
 
-	console.NewColorConsole().MarkDone()
+	if g.onSave == nil {
+		console.NewColorConsole().MarkDone()
+	}
 
 	return err
+}
+
+func loadProto(c *ZRpcContext) (parser.Proto, error) {
+	if c.ClientOnly && !c.IsGenClient {
+		return parser.Proto{}, errors.New("--client-only cannot be combined with --client=false")
+	}
+	proto, err := parser.NewDefaultProtoParser().Parse(c.Src, c.Multiple)
+	if err != nil {
+		return parser.Proto{}, err
+	}
+	proto.ImportedProtos, err = resolveImportedProtos(c)
+	return proto, err
 }
 
 // resolveImportedProtos builds the full list of transitively imported proto

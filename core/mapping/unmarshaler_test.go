@@ -4061,6 +4061,65 @@ func TestUnmarshalNumberRangeFloatOutOfRange(t *testing.T) {
 	}, &in4))
 }
 
+func TestUnmarshalNumberRangeFloatNaN(t *testing.T) {
+	type formReq struct {
+		Ratio float64 `form:"ratio,range=[0:1]"`
+	}
+	type pathReq struct {
+		Ratio float64 `path:"ratio,range=[0:1]"`
+	}
+	type jsonReq struct {
+		Ratio float64 `json:"ratio,string,range=[0:1]"`
+	}
+
+	formUnmarshaler := NewUnmarshaler("form", WithStringValues(), WithOpaqueKeys(), WithFromArray())
+	pathUnmarshaler := NewUnmarshaler("path", WithStringValues(), WithOpaqueKeys())
+
+	tests := []struct {
+		value   string
+		wantErr bool
+	}{
+		{value: "0.5"},
+		{value: "2", wantErr: true},
+		{value: "Inf", wantErr: true},
+		{value: "-Inf", wantErr: true},
+		{value: "NaN", wantErr: true},
+		{value: "nan", wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.value, func(t *testing.T) {
+			var f formReq
+			err := formUnmarshaler.Unmarshal(map[string]any{
+				"ratio": []string{test.value},
+			}, &f)
+			if test.wantErr {
+				assert.ErrorIs(t, err, errNumberRange, "form")
+			} else {
+				assert.NoError(t, err, "form")
+			}
+
+			var p pathReq
+			err = pathUnmarshaler.Unmarshal(map[string]any{
+				"ratio": test.value,
+			}, &p)
+			if test.wantErr {
+				assert.ErrorIs(t, err, errNumberRange, "path")
+			} else {
+				assert.NoError(t, err, "path")
+			}
+
+			var j jsonReq
+			err = UnmarshalJsonBytes([]byte(`{"ratio":"`+test.value+`"}`), &j)
+			if test.wantErr {
+				assert.ErrorIs(t, err, errNumberRange, "json")
+			} else {
+				assert.NoError(t, err, "json")
+			}
+		})
+	}
+}
+
 func TestUnmarshalRangeError(t *testing.T) {
 	type inner1 struct {
 		Value int `key:",range="`
@@ -6249,7 +6308,7 @@ func TestUnmarshalFromEnvInt(t *testing.T) {
 }
 
 func BenchmarkDefaultValue(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var a struct {
 			Ints []int    `json:"ints,default=[1,2,3]"`
 			Strs []string `json:"strs,default=[foo,bar,baz]"`
@@ -6269,7 +6328,7 @@ func BenchmarkUnmarshalString(b *testing.B) {
 		"value": "first",
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var in inner
 		if err := UnmarshalKey(m, &in); err != nil {
 			b.Fatal(err)
@@ -6289,7 +6348,7 @@ func BenchmarkUnmarshalStruct(b *testing.B) {
 		},
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var v struct {
 			Ids []struct {
 				First  int
@@ -6314,7 +6373,7 @@ func BenchmarkMapToStruct(b *testing.B) {
 		Name  string
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var an anonymous
 		if valid, ok := data["valid"]; ok {
 			an.Valid = valid == "1"
@@ -6342,7 +6401,7 @@ func BenchmarkUnmarshal(b *testing.B) {
 		Name  string `key:"name"`
 	}
 
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var an anonymous
 		UnmarshalKey(data, &an)
 	}

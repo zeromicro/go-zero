@@ -20,6 +20,21 @@ mongo的生成不同于mysql，mysql可以从scheme_information库中读取到�
 $ goctl model mongo -t User -c --dir .
 ```
 
+### 查看文件生成结果
+
+```bash
+$ goctl model mongo -t User --style go_zero --dir model --json
+```
+
+标准输出为一个 JSON 对象。文件名按字典序排列，路径相对于输出目录。
+再次执行时，即使内容没有变化，重新写入的文件也会列在 `regenerated` 中。
+
+```json
+{"success":true,"created":[],"regenerated":["user_model_gen.go"],"preserved":["error.go","user_model.go","user_types.go"]}
+```
+
+生成失败时，命令以非零状态退出，`success` 为 `false`，`error` 给出失败原因。三个文件列表只包含失败前已完成的操作。
+
 ### 生成示例代码
 
 #### usermodel.go

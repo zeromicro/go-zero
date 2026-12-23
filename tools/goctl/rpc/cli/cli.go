@@ -8,9 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zeromicro/go-zero/tools/goctl/rpc/generator"
-	"github.com/zeromicro/go-zero/tools/goctl/util"
 	"github.com/zeromicro/go-zero/tools/goctl/util/console"
-	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 var (
@@ -64,18 +62,9 @@ func RPCNew(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("unexpected ext: %s", ext)
 	}
 	style := VarStringStyle
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
 	verbose := VarBoolVerbose
-	if len(remote) > 0 {
-		repo, _ := util.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
+	if err := generator.PrepareTemplates(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	protoName := rpcname + ".proto"
@@ -122,21 +111,11 @@ func RPCTemplate(latest bool) error {
 		console.Warning("deprecated: goctl rpc template -o is deprecated and will be removed in the future, use goctl rpc -o instead")
 	}
 	protoFile := VarStringOutput
-	home := VarStringHome
-	remote := VarStringRemote
-	branch := VarStringBranch
-	if len(remote) > 0 {
-		repo, _ := util.CloneIntoGitHome(remote, branch)
-		if len(repo) > 0 {
-			home = repo
-		}
-	}
-	if len(home) > 0 {
-		pathx.RegisterGoctlHome(home)
-	}
-
 	if len(protoFile) == 0 {
 		return errors.New("missing -o")
+	}
+	if err := generator.PrepareTemplates(VarStringHome, VarStringRemote, VarStringBranch); err != nil {
+		return err
 	}
 
 	return generator.ProtoTmpl(protoFile)

@@ -4,8 +4,6 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
-	"os"
-	"path"
 	"sort"
 	"strings"
 
@@ -57,7 +55,7 @@ func getTypeName(tp spec.Type) string {
 	return ""
 }
 
-func genTypesWithGroup(dir string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genTypesWithGroup(cfg *config.Config, api *spec.ApiSpec) error {
 	groupTypes := make(map[string]map[string]spec.Type)
 	typesBelongToFiles := make(map[string]*collection.Set[string])
 
@@ -162,7 +160,7 @@ func genTypesWithGroup(dir string, cfg *config.Config, api *spec.ApiSpec) error 
 			return types[i].Name() < types[j].Name()
 		})
 
-		if err := writeTypes(dir, group, cfg, types); err != nil {
+		if err := out.writeTypes(group, cfg, types); err != nil {
 			return err
 		}
 	}
@@ -170,7 +168,7 @@ func genTypesWithGroup(dir string, cfg *config.Config, api *spec.ApiSpec) error 
 	return nil
 }
 
-func writeTypes(dir, baseFilename string, cfg *config.Config, types []spec.Type) error {
+func (out *generator) writeTypes(baseFilename string, cfg *config.Config, types []spec.Type) error {
 	if len(types) == 0 {
 		return nil
 	}
@@ -185,11 +183,9 @@ func writeTypes(dir, baseFilename string, cfg *config.Config, types []spec.Type)
 	}
 
 	typeFilename = typeFilename + ".go"
-	filename := path.Join(dir, typesDir, typeFilename)
-	_ = os.Remove(filename)
 
-	return genFile(fileGenConfig{
-		dir:             dir,
+	return out.genFile(fileGenConfig{
+		overwrite:       true,
 		subdir:          typesDir,
 		filename:        typeFilename,
 		templateName:    "typesTemplate",
@@ -204,11 +200,11 @@ func writeTypes(dir, baseFilename string, cfg *config.Config, types []spec.Type)
 	})
 }
 
-func genTypes(dir string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genTypes(cfg *config.Config, api *spec.ApiSpec) error {
 	if VarBoolTypeGroup {
-		return genTypesWithGroup(dir, cfg, api)
+		return out.genTypesWithGroup(cfg, api)
 	}
-	return writeTypes(dir, typesFile, cfg, api.Types)
+	return out.writeTypes(typesFile, cfg, api.Types)
 }
 
 func writeType(writer io.Writer, tp spec.Type) error {

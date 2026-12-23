@@ -1,50 +1,55 @@
 package timex
 
 import (
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestRealTickerDoTick(t *testing.T) {
-	ticker := NewTicker(time.Millisecond * 10)
-	defer ticker.Stop()
-	var count int
-	for range ticker.Chan() {
-		count++
-		if count > 5 {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		const interval = 10 * time.Millisecond
+		ticker := NewTicker(interval)
+		defer ticker.Stop()
+		start := time.Now()
+		for i := 1; i <= 6; i++ {
+			assert.Equal(t, start.Add(time.Duration(i)*interval), <-ticker.Chan())
 		}
-	}
+	})
 }
 
 func TestFakeTicker(t *testing.T) {
-	const total = 5
-	ticker := NewFakeTicker()
-	defer ticker.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		const total = 5
+		ticker := NewFakeTicker()
+		defer ticker.Stop()
 
-	var count int32
-	go func() {
-		for range ticker.Chan() {
-			if atomic.AddInt32(&count, 1) == total {
-				ticker.Done()
+		var count int
+		go func() {
+			for range ticker.Chan() {
+				count++
+				if count == total {
+					ticker.Done()
+				}
 			}
+		}()
+
+		for range total {
+			ticker.Tick()
 		}
-	}()
 
-	for i := 0; i < 5; i++ {
-		ticker.Tick()
-	}
-
-	assert.Nil(t, ticker.Wait(time.Second))
-	assert.Equal(t, int32(total), atomic.LoadInt32(&count))
+		assert.Nil(t, ticker.Wait(time.Second))
+		assert.Equal(t, total, count)
+	})
 }
 
 func TestFakeTickerTimeout(t *testing.T) {
-	ticker := NewFakeTicker()
-	defer ticker.Stop()
+	synctest.Test(t, func(t *testing.T) {
+		ticker := NewFakeTicker()
+		defer ticker.Stop()
 
-	assert.NotNil(t, ticker.Wait(time.Millisecond))
+		assert.ErrorIs(t, ticker.Wait(time.Millisecond), errTimeout)
+	})
 }

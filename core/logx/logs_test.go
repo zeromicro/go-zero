@@ -943,7 +943,7 @@ func TestWithField_LogLevelWithContext(t *testing.T) {
 }
 
 func BenchmarkCopyByteSliceAppend(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		var buf []byte
 		buf = append(buf, getTimestamp()...)
 		buf = append(buf, ' ')
@@ -953,7 +953,7 @@ func BenchmarkCopyByteSliceAppend(b *testing.B) {
 }
 
 func BenchmarkCopyByteSliceAllocExactly(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		now := []byte(getTimestamp())
 		buf := make([]byte, len(now)+1+len(s))
 		n := copy(buf, now)
@@ -964,7 +964,7 @@ func BenchmarkCopyByteSliceAllocExactly(b *testing.B) {
 
 func BenchmarkCopyByteSlice(b *testing.B) {
 	var buf []byte
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		buf = make([]byte, len(s))
 		copy(buf, s)
 	}
@@ -973,7 +973,7 @@ func BenchmarkCopyByteSlice(b *testing.B) {
 
 func BenchmarkCopyOnWriteByteSlice(b *testing.B) {
 	var buf []byte
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		size := len(s)
 		buf = s[:size:size]
 	}
@@ -981,7 +981,7 @@ func BenchmarkCopyOnWriteByteSlice(b *testing.B) {
 }
 
 func BenchmarkCacheByteSlice(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		dup := fetch()
 		copy(dup, s)
 		put(dup)
@@ -992,7 +992,7 @@ func BenchmarkLogs(b *testing.B) {
 	b.ReportAllocs()
 
 	log.SetOutput(io.Discard)
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		Info(i)
 	}
 }

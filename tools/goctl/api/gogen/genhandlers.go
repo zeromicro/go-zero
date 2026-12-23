@@ -23,18 +23,54 @@ var (
 	sseHandlerTemplate string
 )
 
-func genHandler(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
-	handler := getHandlerName(route)
+// Check before creating the project. Logic and test files use the same
+// handler base name and group, so they share these collisions.
+func checkHandlerFiles(style string, api *spec.ApiSpec) error {
+	type output struct{ handler, file string }
+	seen := make(map[string]output)
+	for _, group := range api.Service.Groups {
+		for _, route := range group.Routes {
+			dir := getHandlerFolderPath(group, route)
+			_, filename, err := handlerFileName(style, dir, route)
+			if err != nil {
+				return err
+			}
+
+			file := path.Join(dir, filename+".go")
+			// Go source file names must also be unique on case-insensitive filesystems.
+			key := strings.ToLower(file)
+			if previous, ok := seen[key]; ok {
+				if previous.file == file {
+					return fmt.Errorf("handlers %q and %q both generate %s", previous.handler, route.Handler, file)
+				}
+				return fmt.Errorf("handlers %q and %q generate paths differing only by case: %s and %s",
+					previous.handler, route.Handler, previous.file, file)
+			}
+			seen[key] = output{route.Handler, file}
+		}
+	}
+	return nil
+}
+
+func handlerFileName(style, dir string, route spec.Route) (handler, filename string, err error) {
+	handler = getHandlerName(route)
+	if dir != handlerDir {
+		handler = strings.Title(handler)
+	}
+	filename, err = format.FileNamingFormat(style, handler)
+	return handler, filename, err
+}
+
+func (out *generator) genHandler(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
 	handlerPath := getHandlerFolderPath(group, route)
+	handler, filename, err := handlerFileName(cfg.NamingFormat, handlerPath, route)
+	if err != nil {
+		return err
+	}
 	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
 	logicName := defaultLogicPackage
 	if handlerPath != handlerDir {
-		handler = strings.Title(handler)
 		logicName = pkgName
-	}
-	filename, err := format.FileNamingFormat(cfg.NamingFormat, handler)
-	if err != nil {
-		return err
 	}
 
 	var builtinTemplate = handlerTemplate
@@ -45,9 +81,8 @@ func genHandler(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.
 		templateFile = sseHandlerTemplateFile
 	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
-		subdir:          getHandlerFolderPath(group, route),
+	return out.genFile(fileGenConfig{
+		subdir:          handlerPath,
 		filename:        filename + ".go",
 		templateName:    "handlerTemplate",
 		category:        category,
@@ -72,10 +107,10 @@ func genHandler(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.
 	})
 }
 
-func genHandlers(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genHandlers(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	for _, group := range api.Service.Groups {
 		for _, route := range group.Routes {
-			if err := genHandler(dir, rootPkg, projectPkg, cfg, group, route); err != nil {
+			if err := out.genHandler(rootPkg, projectPkg, cfg, group, route); err != nil {
 				return err
 			}
 		}
@@ -106,19 +141,16 @@ func getHandlerBaseName(route spec.Route) (string, error) {
 	return handler, nil
 }
 
-func getHandlerFolderPath(group spec.Group, route spec.Route) string {
+func routeGroup(group spec.Group, route spec.Route) string {
 	folder := route.GetAnnotation(groupProperty)
-	if len(folder) == 0 {
+	if folder == "" {
 		folder = group.GetAnnotation(groupProperty)
-		if len(folder) == 0 {
-			return handlerDir
-		}
 	}
+	return strings.Trim(folder, "/")
+}
 
-	folder = strings.TrimPrefix(folder, "/")
-	folder = strings.TrimSuffix(folder, "/")
-
-	return path.Join(handlerDir, folder)
+func getHandlerFolderPath(group spec.Group, route spec.Route) string {
+	return path.Join(handlerDir, routeGroup(group, route))
 }
 
 func getHandlerName(route spec.Route) string {

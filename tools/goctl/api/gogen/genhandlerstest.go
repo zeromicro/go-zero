@@ -9,30 +9,26 @@ import (
 	"github.com/zeromicro/go-zero/tools/goctl/config"
 	"github.com/zeromicro/go-zero/tools/goctl/internal/version"
 	"github.com/zeromicro/go-zero/tools/goctl/util"
-	"github.com/zeromicro/go-zero/tools/goctl/util/format"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
 //go:embed handler_test.tpl
 var handlerTestTemplate string
 
-func genHandlerTest(dir, rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
-	handler := getHandlerName(route)
+func (out *generator) genHandlerTest(rootPkg, projectPkg string, cfg *config.Config, group spec.Group, route spec.Route) error {
 	handlerPath := getHandlerFolderPath(group, route)
-	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
-	logicName := defaultLogicPackage
-	if handlerPath != handlerDir {
-		handler = strings.Title(handler)
-		logicName = pkgName
-	}
-	filename, err := format.FileNamingFormat(cfg.NamingFormat, handler)
+	handler, filename, err := handlerFileName(cfg.NamingFormat, handlerPath, route)
 	if err != nil {
 		return err
 	}
+	pkgName := handlerPath[strings.LastIndex(handlerPath, "/")+1:]
+	logicName := defaultLogicPackage
+	if handlerPath != handlerDir {
+		logicName = pkgName
+	}
 
-	return genFile(fileGenConfig{
-		dir:             dir,
-		subdir:          getHandlerFolderPath(group, route),
+	return out.genFile(fileGenConfig{
+		subdir:          handlerPath,
 		filename:        filename + "_test.go",
 		templateName:    "handlerTestTemplate",
 		category:        category,
@@ -57,10 +53,10 @@ func genHandlerTest(dir, rootPkg, projectPkg string, cfg *config.Config, group s
 	})
 }
 
-func genHandlersTest(dir, rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
+func (out *generator) genHandlersTest(rootPkg, projectPkg string, cfg *config.Config, api *spec.ApiSpec) error {
 	for _, group := range api.Service.Groups {
 		for _, route := range group.Routes {
-			if err := genHandlerTest(dir, rootPkg, projectPkg, cfg, group, route); err != nil {
+			if err := out.genHandlerTest(rootPkg, projectPkg, cfg, group, route); err != nil {
 				return err
 			}
 		}

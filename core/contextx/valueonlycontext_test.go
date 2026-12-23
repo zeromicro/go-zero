@@ -3,6 +3,7 @@ package contextx
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -38,23 +39,22 @@ func TestContextCancel(t *testing.T) {
 }
 
 func TestContextDeadline(t *testing.T) {
-	c, cancel := context.WithDeadline(context.Background(), time.Now().Add(10*time.Millisecond))
-	cancel()
-	o := ValueOnlyFrom(c)
-	select {
-	case <-time.After(100 * time.Millisecond):
-	case <-o.Done():
-		t.Fatal("ValueOnlyContext: context should not have timed out")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		parent, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		values := ValueOnlyFrom(parent)
+		_, ok := values.Deadline()
+		assert.False(t, ok)
+		assert.Nil(t, values.Done())
 
-	c, cancel = context.WithDeadline(context.Background(), time.Now().Add(10*time.Millisecond))
-	cancel()
-	o = ValueOnlyFrom(c)
-	c, cancel = context.WithDeadline(o, time.Now().Add(20*time.Millisecond))
-	defer cancel()
-	select {
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("ValueOnlyContext+Deadline: context should have timed out")
-	case <-c.Done():
-	}
+		child, cancelChild := context.WithTimeout(values, 2*time.Second)
+		defer cancelChild()
+		<-parent.Done()
+		assert.ErrorIs(t, parent.Err(), context.DeadlineExceeded)
+		assert.NoError(t, values.Err())
+		assert.NoError(t, child.Err())
+
+		<-child.Done()
+		assert.ErrorIs(t, child.Err(), context.DeadlineExceeded)
+	})
 }

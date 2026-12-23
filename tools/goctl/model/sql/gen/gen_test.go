@@ -16,7 +16,9 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/builder"
 	"github.com/zeromicro/go-zero/core/stringx"
 	"github.com/zeromicro/go-zero/tools/goctl/config"
+	"github.com/zeromicro/go-zero/tools/goctl/model/sql/model"
 	"github.com/zeromicro/go-zero/tools/goctl/model/sql/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/util/format"
 	"github.com/zeromicro/go-zero/tools/goctl/util/pathx"
 )
 
@@ -197,4 +199,68 @@ func Test_genPublicModel(t *testing.T) {
 	}`))
 	assert.True(t, strings.Contains(code, "customTestUserModel struct {\n\t\t*defaultTestUserModel\n\t}\n"))
 	assert.True(t, strings.Contains(code, "func NewTestUserModel(conn sqlx.SqlConn) TestUserModel {"))
+}
+
+func TestInformationSchemaModelFilenameCollision(t *testing.T) {
+	dir := t.TempDir()
+	g, err := NewDefaultGenerator("cache", dir, &config.Config{NamingFormat: config.DefaultFormat})
+	require.NoError(t, err)
+	tables := make(map[string]*model.Table)
+	for _, name := range []string{"user_role", "userrole"} {
+		id := &model.Column{DbColumn: &model.DbColumn{Name: "id", DataType: "bigint"}}
+		tables[name] = &model.Table{Table: name, PrimaryKey: id, Columns: []*model.Column{id}}
+	}
+
+	file := filepath.Join(dir, "userrolemodel_gen.go")
+	require.NoError(t, os.WriteFile(file, []byte("original"), 0644))
+	err = g.StartFromInformationSchema(tables, true, false)
+	require.ErrorContains(t, err, "userrolemodel_gen.go")
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+	require.NoFileExists(t, filepath.Join(dir, "userrolemodel.go"))
+	require.NoFileExists(t, filepath.Join(dir, "vars.go"))
+}
+
+func TestDDLFilesPreflightErrors(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{NamingFormat: config.DefaultFormat}
+	g, err := NewDefaultGenerator("cache", dir, cfg)
+	require.NoError(t, err)
+
+	files := []string{"testdata/user.sql", filepath.Join(t.TempDir(), "missing.sql")}
+	require.Error(t, g.StartFromDDLFiles(files, false, false, "go_zero"))
+
+	// Distinct formatted names can still collide after unsafe characters are replaced.
+	models := map[string]*codeTuple{"user-role": {}, "user.role": {}}
+	require.EqualError(t, g.createFile(models), `tables "user-role" and "user.role" generate the same file "user_rolemodel_gen.go"`)
+
+	cfg.NamingFormat = "invalid"
+	require.ErrorIs(t, g.createFile(models), format.ErrNamingFormat)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestModelOutputDirectoryConflict(t *testing.T) {
+	for _, name := range []string{"usersmodel_gen.go", "usersmodel.go", "vars.go"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			g, err := NewDefaultGenerator("cache", dir, &config.Config{NamingFormat: config.DefaultFormat})
+			require.NoError(t, err)
+			require.NoError(t, os.Mkdir(filepath.Join(dir, name), 0755))
+			sibling := filepath.Join(dir, "ordersmodel_gen.go")
+			require.NoError(t, os.WriteFile(sibling, []byte("original"), 0644))
+
+			err = g.createFile(map[string]*codeTuple{"orders": {}, "users": {}})
+			require.ErrorContains(t, err, name)
+			require.ErrorContains(t, err, "directory")
+			data, err := os.ReadFile(sibling)
+			require.NoError(t, err)
+			require.Equal(t, "original", string(data))
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 2)
+		})
+	}
 }
