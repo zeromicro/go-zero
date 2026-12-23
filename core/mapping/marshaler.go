@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -192,8 +193,10 @@ func validateRange(value reflect.Value, opt *fieldOptions) error {
 		return fmt.Errorf("unknown support type for range %q", value.Type().String())
 	}
 
-	// validates [left, right], [left, right), (left, right], (left, right)
-	if val < opt.Range.left ||
+	// validates [left, right], [left, right), (left, right], (left, right).
+	// NaN is not comparable, so it can't be within any range.
+	if math.IsNaN(val) ||
+		val < opt.Range.left ||
 		(!opt.Range.leftInclude && val == opt.Range.left) ||
 		val > opt.Range.right ||
 		(!opt.Range.rightInclude && val == opt.Range.right) {
