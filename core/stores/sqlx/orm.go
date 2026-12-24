@@ -126,6 +126,79 @@ func mapStructFieldsIntoSlice(v reflect.Value, columns []string, strict bool) ([
 	return values, nil
 }
 
+// newRowBinder resolves column names once per result set for flat structs.
+// Keep the general mapper for embedded, ignored and unexported fields.
+func newRowBinder(t reflect.Type, columns []string, strict bool) func(reflect.Value) ([]any, error) {
+	fallback := func(v reflect.Value) ([]any, error) {
+		return mapStructFieldsIntoSlice(v, columns, strict)
+	}
+	if strict && len(columns) < t.NumField() {
+		return fallback
+	}
+
+	fields := make(map[string]int, t.NumField())
+	var pointers []int
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Anonymous || !f.IsExported() {
+			return fallback
+		}
+		tag := parseTagName(f)
+		if tag == tagIgnore {
+			return fallback
+		}
+		if tag != "" {
+			fields[tag] = i
+		}
+		if f.Type.Kind() == reflect.Ptr {
+			if f.Type.Elem().Kind() == reflect.Ptr {
+				return fallback
+			}
+			pointers = append(pointers, i)
+		}
+	}
+
+	positional := len(fields) == 0
+	if positional && len(columns) > t.NumField() {
+		return fallback
+	}
+	indexes := make([]int, len(columns))
+	values := make([]any, len(columns))
+	for i, name := range columns {
+		if positional {
+			indexes[i] = i
+			continue
+		}
+		index, ok := fields[name]
+		if !ok {
+			index = -1
+			values[i] = new(any)
+		}
+		indexes[i] = index
+	}
+
+	return func(v reflect.Value) ([]any, error) {
+		row := v.Elem()
+		// Match unwrapFields even for pointer fields omitted by a partial query.
+		for _, index := range pointers {
+			field := row.Field(index)
+			field.Set(reflect.New(field.Type().Elem()))
+		}
+		for i, index := range indexes {
+			if index < 0 {
+				continue
+			}
+			field := row.Field(index)
+			// Positional scans target the pointee, tagged scans the field itself.
+			if positional {
+				field = reflect.Indirect(field)
+			}
+			values[i] = field.Addr().Interface()
+		}
+		return values, nil
+	}
+}
+
 func parseTagName(field reflect.StructField) string {
 	key := field.Tag.Get(tagName)
 	if len(key) == 0 {
@@ -230,9 +303,13 @@ func unmarshalRows(v any, scanner rowsScanner, strict bool) error {
 				return err
 			}
 
+			var bind func(reflect.Value) ([]any, error)
 			for scanner.Next() {
+				if bind == nil {
+					bind = newRowBinder(base, columns, strict)
+				}
 				value := reflect.New(base)
-				values, err := mapStructFieldsIntoSlice(value, columns, strict)
+				values, err := bind(value)
 				if err != nil {
 					return err
 				}
