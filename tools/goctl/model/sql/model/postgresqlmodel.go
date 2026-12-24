@@ -2,10 +2,15 @@ package model
 
 import (
 	"database/sql"
+	"regexp"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
 )
+
+// nextvalRegex matches calls to the built-in nextval function,
+// but not functions like my_nextval or other_schema.nextval.
+var nextvalRegex = regexp.MustCompile(`(^|[^\w$."]|\bpg_catalog\.)nextval\(`)
 
 var p2m = map[string]string{
 	"int8":        "bigint",
@@ -132,7 +137,7 @@ func (m *PostgreSqlModel) getColumns(schema, table string, in []*PostgreColumn) 
 
 		// when the default value comes from a sequence, like serial types, it's auto_increment.
 		// don't rely on the sequence name, it can be custom, or stale after renaming the table.
-		if strings.Contains(e.ColumnDefault.String, "nextval(") {
+		if nextvalRegex.MatchString(e.ColumnDefault.String) {
 			extra = "auto_increment"
 		}
 

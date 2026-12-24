@@ -36,6 +36,24 @@ func TestPostgreSqlModel_FindColumns_AutoIncrement(t *testing.T) {
 			expected:      "auto_increment",
 		},
 		{
+			name:          "schema-qualified nextval",
+			columnDefault: "pg_catalog.nextval('custom_id'::regclass)",
+			expected:      "auto_increment",
+		},
+		{
+			name:          "nextval in an expression",
+			columnDefault: "(1000 + nextval('custom_id'::regclass))",
+			expected:      "auto_increment",
+		},
+		{
+			name:          "function name ending with nextval",
+			columnDefault: "my_nextval()",
+		},
+		{
+			name:          "nextval function in another schema",
+			columnDefault: "other.nextval()",
+		},
+		{
 			name:              "identity",
 			identityIncrement: 1,
 			expected:          "auto_increment",
