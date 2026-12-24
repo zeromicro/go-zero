@@ -1056,8 +1056,9 @@ S // ee
 				expected: `type T = {}`,
 			},
 			{
-				input:    `type T /*aa*/{/*xx*/}// cc`,
-				expected: `type T /*aa*/ {} // cc`,
+				input: `type T /*aa*/{/*xx*/}// cc`,
+				expected: `type T /*aa*/ { /*xx*/
+} // cc`,
 			},
 			{
 				input: `/*aa*/type// bb
@@ -1071,7 +1072,9 @@ type // bb
 /*dd*/
 T // ee
 /*ff*/
-{} // cc`,
+{ //
+/*xx*/
+} // cc`,
 			},
 			{
 				input: `type T {
@@ -1472,6 +1475,144 @@ get /bar (Baz) returns ();
 			converter: func(s string) string {
 				return strings.ReplaceAll(s, "\t", "    ")
 			},
+		},
+	})
+}
+
+// Comments in a group without elements, for example because all of them are
+// commented out, must not get lost.
+func TestFormat_EmptyGroupComment(t *testing.T) {
+	testRun(t, []formatData{
+		{
+			input: `type T {
+// TODO: add fields
+}`,
+			expected: `type T {
+// TODO: add fields
+}`,
+		},
+		{
+			input: `type A {
+B { // nothing yet
+} // tail
+}`,
+			expected: `type A {
+	B { // nothing yet
+	} // tail
+}`,
+		},
+		{
+			input: `type (
+// A {}
+)`,
+			expected: `type (
+// A {}
+)`,
+		},
+		{
+			input: `info (
+// title: "foo"
+)`,
+			expected: `info (
+// title: "foo"
+)`,
+		},
+		{
+			input: `info (
+title: "" // TODO: add title
+)`,
+			expected: `info (
+	title: "" // TODO: add title
+)`,
+		},
+		{
+			input: `import (
+// "foo.api"
+)`,
+			expected: `import (
+// "foo.api"
+)`,
+		},
+		{
+			input: `@server (
+// jwt: Auth
+)
+service foo {
+// no routes yet
+}`,
+			expected: `@server (
+// jwt: Auth
+)
+service foo {
+// no routes yet
+}`,
+		},
+		{
+			input: `service foo { // no routes yet
+}`,
+			expected: `service foo { // no routes yet
+}`,
+		},
+		{
+			input: `service foo {
+@doc (
+// summary: "foo"
+)
+@handler foo
+get /foo
+}`,
+			expected: `service foo {
+	@doc (
+	// summary: "foo"
+	)
+	@handler foo
+	get /foo
+}`,
+		},
+	})
+}
+
+func TestFormat_EmptyBodyComment(t *testing.T) {
+	testRun(t, []formatData{
+		{
+			input: `service foo {
+@handler a
+post /a () // a
+
+@handler b
+post /b returns () // b
+
+@handler c
+post /c (Foo) returns () // c
+
+@handler d
+post /d () returns () // d
+
+@handler e
+post /e () returns (Foo) // e
+
+@handler f
+post /f ()
+}`,
+			expected: `service foo {
+	@handler a
+	post /a // a
+
+	@handler b
+	post /b // b
+
+	@handler c
+	post /c (Foo) // c
+
+	@handler d
+	post /d // d
+
+	@handler e
+	post /e returns (Foo) // e
+
+	@handler f
+	post /f
+}`,
 		},
 	})
 }

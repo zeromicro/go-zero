@@ -76,12 +76,12 @@ func (i *ImportGroupStmt) CommentGroup() (head, leading CommentGroup) {
 func (i *ImportGroupStmt) Format(prefix ...string) string {
 	var textList []string
 	for _, v := range i.Values {
-		if v.IsZeroString() {
+		if v.IsZeroString() && !v.HasHeadCommentGroup() && !v.HasLeadingCommentGroup() {
 			continue
 		}
 		textList = append(textList, v.Format(Indent))
 	}
-	if len(textList) == 0 {
+	if len(textList) == 0 && !hasInnerComment(i.LParen, i.RParen) {
 		return ""
 	}
 

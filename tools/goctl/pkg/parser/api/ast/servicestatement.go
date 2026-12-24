@@ -1,6 +1,10 @@
 package ast
 
-import "github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/token"
+import (
+	"slices"
+
+	"github.com/zeromicro/go-zero/tools/goctl/pkg/parser/api/token"
+)
 
 // AtServerStmt represents @server statement.
 type AtServerStmt struct {
@@ -27,17 +31,14 @@ func (a *AtServerStmt) CommentGroup() (head, leading CommentGroup) {
 }
 
 func (a *AtServerStmt) Format(prefix ...string) string {
-	if len(a.Values) == 0 {
-		return ""
-	}
 	var textList []string
 	for _, v := range a.Values {
-		if v.Value.IsZeroString() {
+		if v.Value.IsZeroString() && !v.HasHeadCommentGroup() && !v.HasLeadingCommentGroup() {
 			continue
 		}
 		textList = append(textList, v.Format())
 	}
-	if len(textList) == 0 {
+	if len(textList) == 0 && !hasInnerComment(a.LParen, a.RParen) {
 		return ""
 	}
 
@@ -130,17 +131,14 @@ func (a *AtDocGroupStmt) CommentGroup() (head, leading CommentGroup) {
 }
 
 func (a *AtDocGroupStmt) Format(prefix ...string) string {
-	if len(a.Values) == 0 {
-		return ""
-	}
 	var textList []string
 	for _, v := range a.Values {
-		if v.Value.IsZeroString() {
+		if v.Value.IsZeroString() && !v.HasHeadCommentGroup() && !v.HasLeadingCommentGroup() {
 			continue
 		}
 		textList = append(textList, v.Format(peekOne(prefix)+Indent))
 	}
-	if len(textList) == 0 {
+	if len(textList) == 0 && !hasInnerComment(a.LParen, a.RParen) {
 		return ""
 	}
 
@@ -210,6 +208,9 @@ func (s *ServiceStmt) Format(prefix ...string) string {
 	serviceNode := transferTokenNode(s.Service, withTokenNodePrefix(prefix...))
 	w.Write(withNode(serviceNode, s.Name, s.LBrace), expectSameLine())
 	if len(s.Routes) == 0 {
+		if hasInnerComment(s.LBrace, s.RBrace) {
+			w.NewLine()
+		}
 		w.Write(withNode(transferTokenNode(s.RBrace, withTokenNodePrefix(prefix...))))
 		return w.String()
 	}
@@ -399,11 +400,20 @@ func (r *RouteStmt) Format(prefix ...string) string {
 	methodNode := transferTokenNode(r.Method, withTokenNodePrefix(prefix...), ignoreLeadingComment())
 	if r.Response != nil {
 		if r.Response.Body == nil {
-			r.Response.RParen = transferTokenNode(r.Response.RParen, ignoreHeadComment())
-			if r.Request != nil {
-				w.Write(withNode(methodNode, r.Path, r.Request), expectSameLine())
+			// the empty response is omitted, keep the comment behind it.
+			comments := r.Response.RParen.LeadingCommentGroup
+			if r.Request != nil && r.Request.Body == nil {
+				comments = append(slices.Clone(r.Request.RParen.LeadingCommentGroup), comments...)
+			}
+			if r.Request != nil && r.Request.Body != nil {
+				request := &BodyStmt{
+					LParen: r.Request.LParen,
+					Body:   r.Request.Body,
+					RParen: appendLeadingComment(r.Request.RParen, comments),
+				}
+				w.Write(withNode(methodNode, r.Path, request), expectSameLine())
 			} else {
-				w.Write(withNode(methodNode, r.Path), expectSameLine())
+				w.Write(withNode(methodNode, appendLeadingComment(r.Path.Value, comments)), expectSameLine())
 			}
 		} else {
 			r.Response.RParen = transferTokenNode(r.Response.RParen, ignoreHeadComment())
@@ -413,6 +423,10 @@ func (r *RouteStmt) Format(prefix ...string) string {
 				w.Write(withNode(methodNode, r.Path, r.Returns, r.Response), expectSameLine())
 			}
 		}
+	} else if r.Request != nil && r.Request.Body == nil {
+		// the empty request is omitted, keep the comment behind it.
+		pathNode := appendLeadingComment(r.Path.Value, r.Request.RParen.LeadingCommentGroup)
+		w.Write(withNode(methodNode, pathNode), expectSameLine())
 	} else if r.Request != nil {
 		r.Request.RParen = transferTokenNode(r.Request.RParen, ignoreHeadComment())
 		w.Write(withNode(methodNode, r.Path, r.Request), expectSameLine())

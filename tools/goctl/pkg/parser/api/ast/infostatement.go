@@ -27,17 +27,14 @@ func (i *InfoStmt) CommentGroup() (head, leading CommentGroup) {
 }
 
 func (i *InfoStmt) Format(prefix ...string) string {
-	if len(i.Values) == 0 {
-		return ""
-	}
 	var textList []string
 	for _, v := range i.Values {
-		if v.Value.IsZeroString() {
+		if v.Value.IsZeroString() && !v.HasHeadCommentGroup() && !v.HasLeadingCommentGroup() {
 			continue
 		}
 		textList = append(textList, v.Format(Indent))
 	}
-	if len(textList) == 0 {
+	if len(textList) == 0 && !hasInnerComment(i.LParen, i.RParen) {
 		return ""
 	}
 

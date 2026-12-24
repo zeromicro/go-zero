@@ -224,6 +224,20 @@ func transferTokenNode(node *TokenNode, opt ...tokenNodeOption) *TokenNode {
 	return result
 }
 
+// hasInnerComment reports whether there is a comment between the brackets of a
+// group without elements.
+func hasInnerComment(left, right *TokenNode) bool {
+	return left.HasLeadingCommentGroup() || right.HasHeadCommentGroup()
+}
+
+// appendLeadingComment returns a copy of node without its head comment and with
+// comments added behind its own leading comment.
+func appendLeadingComment(node *TokenNode, comments CommentGroup) *TokenNode {
+	result := transferTokenNode(node, ignoreHeadComment())
+	result.LeadingCommentGroup = append(result.LeadingCommentGroup, comments...)
+	return result
+}
+
 func ignoreHeadComment() tokenNodeOption {
 	return func(o *tokenNodeOpt) {
 		o.ignoreHeadComment = true
