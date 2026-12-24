@@ -15,7 +15,9 @@ ADD go.sum .
 RUN go mod download
 COPY . .
 
-RUN go build -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
+# grpcnotrace drops the /debug/requests page of grpc. It uses html/template,
+# which makes the linker keep every exported method.
+RUN go build -tags grpcnotrace -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
 
 
 FROM {{.BaseImage}}
