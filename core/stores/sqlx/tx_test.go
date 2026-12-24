@@ -80,14 +80,14 @@ func (mt *mockTx) Rollback() error {
 }
 
 func beginMock(mock *mockTx) beginnable {
-	return func(*sql.DB) (trans, error) {
+	return func(*sql.DB, bool) (trans, error) {
 		return mock, nil
 	}
 }
 
 func TestTransactCommit(t *testing.T) {
 	mock := &mockTx{}
-	err := transactOnConn(context.Background(), nil, beginMock(mock),
+	err := transactOnConn(context.Background(), nil, false, beginMock(mock),
 		func(context.Context, Session) error {
 			return nil
 		})
@@ -97,7 +97,7 @@ func TestTransactCommit(t *testing.T) {
 
 func TestTransactRollback(t *testing.T) {
 	mock := &mockTx{}
-	err := transactOnConn(context.Background(), nil, beginMock(mock),
+	err := transactOnConn(context.Background(), nil, false, beginMock(mock),
 		func(context.Context, Session) error {
 			return errors.New("rollback")
 		})

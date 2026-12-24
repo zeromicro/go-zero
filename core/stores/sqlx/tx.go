@@ -9,7 +9,7 @@ import (
 )
 
 type (
-	beginnable func(*sql.DB) (trans, error)
+	beginnable func(*sql.DB, bool) (trans, error)
 
 	trans interface {
 		Session
@@ -22,6 +22,7 @@ type (
 	}
 
 	txSession struct {
+		disableStmtLog bool
 		*sql.Tx
 	}
 )
@@ -54,7 +55,7 @@ func (t txSession) ExecCtx(ctx context.Context, q string, args ...any) (result s
 		endSpan(span, err)
 	}()
 
-	result, err = exec(ctx, t.Tx, q, args...)
+	result, err = exec(ctx, t.disableStmtLog, t.Tx, q, args...)
 
 	return
 }
@@ -75,9 +76,10 @@ func (t txSession) PrepareCtx(ctx context.Context, q string) (stmtSession StmtSe
 	}
 
 	return statement{
-		query: q,
-		stmt:  stmt,
-		brk:   breaker.NopBreaker(),
+		disableStmtLog: t.disableStmtLog,
+		query:          q,
+		stmt:           stmt,
+		brk:            breaker.NopBreaker(),
 	}, nil
 }
 
@@ -91,7 +93,7 @@ func (t txSession) QueryRowCtx(ctx context.Context, v any, q string, args ...any
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return query(ctx, t.disableStmtLog, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRow(v, rows, true)
 	}, q, args...)
 }
@@ -107,7 +109,7 @@ func (t txSession) QueryRowPartialCtx(ctx context.Context, v any, q string,
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return query(ctx, t.disableStmtLog, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRow(v, rows, false)
 	}, q, args...)
 }
@@ -122,7 +124,7 @@ func (t txSession) QueryRowsCtx(ctx context.Context, v any, q string, args ...an
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return query(ctx, t.disableStmtLog, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRows(v, rows, true)
 	}, q, args...)
 }
@@ -138,19 +140,20 @@ func (t txSession) QueryRowsPartialCtx(ctx context.Context, v any, q string,
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return query(ctx, t.disableStmtLog, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRows(v, rows, false)
 	}, q, args...)
 }
 
-func begin(db *sql.DB) (trans, error) {
+func begin(db *sql.DB, disableStmtLog bool) (trans, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
 
 	return txSession{
-		Tx: tx,
+		Tx:             tx,
+		disableStmtLog: disableStmtLog,
 	}, nil
 }
 
@@ -162,13 +165,13 @@ func transact(ctx context.Context, db *commonSqlConn, b beginnable,
 		return err
 	}
 
-	return transactOnConn(ctx, conn, b, fn)
+	return transactOnConn(ctx, conn, db.disableStmtLog, b, fn)
 }
 
-func transactOnConn(ctx context.Context, conn *sql.DB, b beginnable,
+func transactOnConn(ctx context.Context, conn *sql.DB, disableStmtLog bool, b beginnable,
 	fn func(context.Context, Session) error) (err error) {
 	var tx trans
-	tx, err = b(conn)
+	tx, err = b(conn, disableStmtLog)
 	if err != nil {
 		return
 	}

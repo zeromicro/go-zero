@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/breaker"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logx/logtest"
 	"github.com/zeromicro/go-zero/core/stores/dbtest"
 	"github.com/zeromicro/go-zero/core/trace/tracetest"
 )
@@ -541,4 +543,74 @@ func buildConn() (mock sqlmock.Sqlmock, err error) {
 		return db, err
 	})
 	return
+}
+
+func TestWithoutStmtLog(t *testing.T) {
+	logx.SetLevel(logx.InfoLevel)
+	t.Cleanup(logx.Disable)
+	logs := logtest.NewCollector(t)
+	defer SetSlowThreshold(slowThreshold.Load())
+	SetSlowThreshold(time.Hour)
+
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		normal := NewSqlConnFromDB(db)
+		quiet := NewSqlConnFromDB(db, WithoutStmtLog())
+
+		run := func(s Session) {
+			mock.ExpectExec("UPDATE users").WillReturnResult(sqlmock.NewResult(0, 1))
+			_, err := s.Exec("UPDATE users SET active = 1")
+			assert.NoError(t, err)
+
+			var n int
+			mock.ExpectQuery("SELECT 1").WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
+			assert.NoError(t, s.QueryRow(&n, "SELECT 1"))
+
+			prep := mock.ExpectPrepare("DELETE FROM users")
+			prep.ExpectExec().WillReturnResult(sqlmock.NewResult(0, 1))
+			del, err := s.Prepare("DELETE FROM users")
+			if assert.NoError(t, err) {
+				defer func() { _ = del.Close() }()
+				_, err = del.Exec()
+				assert.NoError(t, err)
+			}
+
+			prep = mock.ExpectPrepare("SELECT 2")
+			prep.ExpectQuery().WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(2))
+			stmt, err := s.Prepare("SELECT 2")
+			if assert.NoError(t, err) {
+				defer func() { _ = stmt.Close() }()
+				assert.NoError(t, stmt.QueryRow(&n))
+			}
+		}
+
+		run(quiet)
+		mock.ExpectBegin()
+		assert.NoError(t, quiet.Transact(func(s Session) error {
+			run(s)
+			mock.ExpectCommit()
+			return nil
+		}))
+		assert.Empty(t, logs.String())
+
+		run(normal)
+		assert.Contains(t, logs.String(), "sql exec: UPDATE users")
+		assert.Contains(t, logs.String(), "sql query: SELECT 1")
+		assert.Contains(t, logs.String(), "sql queryStmt: SELECT 2")
+		assert.Contains(t, logs.String(), "sql execStmt: DELETE FROM users")
+
+		logs.Reset()
+		SetSlowThreshold(-time.Second)
+		mock.ExpectExec("UPDATE users").WillReturnError(errMockedPlaceholder)
+		_, err := quiet.Exec("UPDATE users SET active = 0")
+		assert.ErrorIs(t, err, errMockedPlaceholder)
+		assert.Contains(t, logs.String(), "slowcall")
+		assert.Contains(t, logs.String(), errMockedPlaceholder.Error())
+
+		logs.Reset()
+		SetSlowThreshold(time.Hour)
+		DisableStmtLog()
+		defer logSql.Set(true)
+		run(normal)
+		assert.Empty(t, logs.String())
+	})
 }

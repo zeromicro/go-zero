@@ -50,12 +50,13 @@ type (
 	// Because CORBA doesn't support PREPARE, so we need to combine the
 	// query arguments into one string and do underlying query without arguments
 	commonSqlConn struct {
-		connProv connProvider
-		onError  func(context.Context, error)
-		beginTx  beginnable
-		brk      breaker.Breaker
-		accept   breaker.Acceptable
-		index    uint32
+		connProv       connProvider
+		onError        func(context.Context, error)
+		beginTx        beginnable
+		brk            breaker.Breaker
+		accept         breaker.Acceptable
+		index          uint32
+		disableStmtLog bool
 	}
 
 	connProvider func(ctx context.Context) (*sql.DB, error)
@@ -164,7 +165,7 @@ func (db *commonSqlConn) ExecCtx(ctx context.Context, q string, args ...any) (
 			return err
 		}
 
-		result, err = exec(ctx, conn, q, args...)
+		result, err = exec(ctx, db.disableStmtLog, conn, q, args...)
 		return err
 	}, db.acceptable)
 	if errors.Is(err, breaker.ErrServiceUnavailable) {
@@ -198,10 +199,11 @@ func (db *commonSqlConn) PrepareCtx(ctx context.Context, query string) (stmt Stm
 		}
 
 		stmt = statement{
-			query:  query,
-			stmt:   st,
-			brk:    db.brk,
-			accept: db.acceptable,
+			disableStmtLog: db.disableStmtLog,
+			query:          query,
+			stmt:           st,
+			brk:            db.brk,
+			accept:         db.acceptable,
 		}
 		return nil
 	}, db.acceptable)
@@ -329,7 +331,7 @@ func (db *commonSqlConn) queryRows(ctx context.Context, scanner func(*sql.Rows) 
 			return err
 		}
 
-		return query(ctx, conn, func(rows *sql.Rows) error {
+		return query(ctx, db.disableStmtLog, conn, func(rows *sql.Rows) error {
 			e := scanner(rows)
 			if isScanFailed(e) {
 				scanFailed = true
@@ -390,5 +392,13 @@ func WithAcceptable(acceptable func(err error) bool) SqlOption {
 				return pre(err) || acceptable(err)
 			}
 		}
+	}
+}
+
+// WithoutStmtLog disables info logging of SQL statements for this connection,
+// including its transactions and prepared statements. Slow and error logs are unchanged.
+func WithoutStmtLog() SqlOption {
+	return func(conn *commonSqlConn) {
+		conn.disableStmtLog = true
 	}
 }
