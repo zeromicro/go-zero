@@ -228,6 +228,10 @@ func (u *Unmarshaler) fillSliceValue(slice reflect.Value, index int,
 	case fmt.Stringer:
 		return setValueFromString(baseKind, ithVal, v.String())
 	case string:
+		if Deref(ithValType) == durationType {
+			return fillDurationElement(ithValType, ithVal, v)
+		}
+
 		return setValueFromString(baseKind, ithVal, v)
 	case map[string]any:
 		// deref to handle both pointer and non-pointer types.
@@ -271,7 +275,7 @@ func (u *Unmarshaler) fillSliceWithDefault(derefedType reflect.Type, value refle
 	slice, ok := defaultCache[defaultValue]
 	defaultCacheLock.Unlock()
 	if !ok {
-		if baseFieldKind == reflect.String {
+		if baseFieldKind == reflect.String || baseFieldType == durationType {
 			slice = parseGroupedSegments(defaultValue)
 		} else if err := jsonx.UnmarshalFromString(defaultValue, &slice); err != nil {
 			return err
@@ -387,6 +391,12 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 			switch v := keythData.(type) {
 			case bool, string:
 				val = reflect.ValueOf(v)
+				if s, ok := v.(string); ok && dereffedElemType == durationType {
+					val = reflect.New(durationType).Elem()
+					if err := fillDurationElement(durationType, val, s); err != nil {
+						return emptyValue, err
+					}
+				}
 			case json.Number:
 				val = reflect.New(dereffedElemType).Elem()
 				if err := setValueFromString(dereffedElemKind, val, v.String()); err != nil {
@@ -1067,6 +1077,17 @@ func createValuer(v valuerWithParent, opts *fieldOptionsWithContext) valuerWithP
 		current: v,
 		parent:  v.Parent(),
 	}
+}
+
+// fillDurationElement fills value, an element of a slice or a map, from dur.
+// A string without a unit is taken as nanoseconds, like a number.
+func fillDurationElement(elemType reflect.Type, value reflect.Value, dur string) error {
+	err := fillDurationValue(elemType, value, dur)
+	if err != nil && setValueFromString(durationType.Kind(), value, dur) == nil {
+		return nil
+	}
+
+	return err
 }
 
 func fillDurationValue(fieldType reflect.Type, value reflect.Value, dur string) error {
