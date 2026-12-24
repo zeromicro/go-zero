@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/zeromicro/go-zero/core/mapping"
 )
@@ -126,77 +128,133 @@ func mapStructFieldsIntoSlice(v reflect.Value, columns []string, strict bool) ([
 	return values, nil
 }
 
-// newRowBinder resolves column names once per result set for flat structs.
-// Keep the general mapper for embedded, ignored and unexported fields.
-func newRowBinder(t reflect.Type, columns []string, strict bool) func(reflect.Value) ([]any, error) {
-	fallback := func(v reflect.Value) ([]any, error) {
-		return mapStructFieldsIntoSlice(v, columns, strict)
-	}
-	if strict && len(columns) < t.NumField() {
-		return fallback
+// structLayout is shared by type. Only immutable index paths are cached;
+// column order and scan destinations belong to the current result set.
+type structLayout struct {
+	fields   [][]int
+	tagged   map[string][]int
+	pointers [][]int
+	fallback bool
+}
+
+var structLayouts sync.Map // reflect.Type -> *structLayout
+
+func layoutFor(t reflect.Type) *structLayout {
+	if cached, ok := structLayouts.Load(t); ok {
+		return cached.(*structLayout)
 	}
 
-	fields := make(map[string]int, t.NumField())
-	var pointers []int
+	layout := &structLayout{tagged: make(map[string][]int)}
+	if !layout.collect(t, nil, nil) {
+		return nil
+	}
+	actual, _ := structLayouts.LoadOrStore(t, layout)
+	return actual.(*structLayout)
+}
+
+// collect visits fields in declaration order so that later tags win and
+// embedded pointers are always initialized before their children.
+func (l *structLayout) collect(t reflect.Type, prefix []int, parents []reflect.Type) bool {
+	// A recursively embedded pointer has no finite list of field paths.
+	if slices.Contains(parents, t) {
+		return false
+	}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if f.Anonymous || !f.IsExported() {
-			return fallback
-		}
 		tag := parseTagName(f)
-		if tag == tagIgnore {
-			return fallback
-		}
-		if tag != "" {
-			fields[tag] = i
-		}
-		if f.Type.Kind() == reflect.Ptr {
-			if f.Type.Elem().Kind() == reflect.Ptr {
-				return fallback
-			}
-			pointers = append(pointers, i)
-		}
-	}
-
-	positional := len(fields) == 0
-	if positional && len(columns) > t.NumField() {
-		return fallback
-	}
-	indexes := make([]int, len(columns))
-	values := make([]any, len(columns))
-	for i, name := range columns {
-		if positional {
-			indexes[i] = i
+		// These fields have different visibility rules for tagged and
+		// positional scans. Leave them to the general mapper.
+		if !f.IsExported() || tag == tagIgnore {
+			l.fallback = true
 			continue
 		}
-		index, ok := fields[name]
-		if !ok {
-			index = -1
-			values[i] = new(any)
-		}
-		indexes[i] = index
-	}
 
-	return func(v reflect.Value) ([]any, error) {
-		row := v.Elem()
-		// Match unwrapFields even for pointer fields omitted by a partial query.
-		for _, index := range pointers {
-			field := row.Field(index)
-			field.Set(reflect.New(field.Type().Elem()))
-		}
-		for i, index := range indexes {
-			if index < 0 {
+		path := append(slices.Clip(prefix), i)
+		ft := f.Type
+		if ft.Kind() == reflect.Ptr {
+			ft = ft.Elem()
+			if ft.Kind() == reflect.Ptr {
+				l.fallback = true
 				continue
 			}
-			field := row.Field(index)
-			// Positional scans target the pointee, tagged scans the field itself.
-			if positional {
-				field = reflect.Indirect(field)
-			}
-			values[i] = field.Addr().Interface()
+			l.pointers = append(l.pointers, path)
 		}
-		return values, nil
+		if f.Anonymous && ft.Kind() == reflect.Struct {
+			if !l.collect(ft, path, append(parents, t)) {
+				return false
+			}
+			continue
+		}
+
+		l.fields = append(l.fields, path)
+		if tag != "" {
+			l.tagged[tag] = path
+		}
 	}
+	return true
+}
+
+// A rowBinder belongs to one scan. It never shares row addresses across queries.
+type rowBinder struct {
+	layout  *structLayout
+	paths   [][]int
+	values  []any
+	columns []string
+	strict  bool
+}
+
+func newRowBinder(t reflect.Type, columns []string, strict bool) rowBinder {
+	layout := layoutFor(t)
+	if layout == nil {
+		return rowBinder{}
+	}
+	if layout.fallback || (strict && len(columns) < len(layout.fields)) ||
+		(len(layout.tagged) == 0 && len(columns) > len(layout.fields)) {
+		return rowBinder{layout: layout, columns: columns, strict: strict}
+	}
+
+	values := make([]any, len(columns))
+	paths := layout.fields
+	if len(layout.tagged) != 0 {
+		paths = make([][]int, len(columns))
+		for i, name := range columns {
+			paths[i] = layout.tagged[name]
+			if paths[i] == nil {
+				values[i] = new(any)
+			}
+		}
+	}
+
+	return rowBinder{layout: layout, paths: paths, values: values}
+}
+
+func (b *rowBinder) bind(row reflect.Value) ([]any, error) {
+	if b.layout == nil {
+		return nil, ErrUnsupportedValueType
+	}
+	if b.values == nil {
+		return mapStructFieldsIntoSlice(row, b.columns, b.strict)
+	}
+	// Match unwrapFields even for pointers omitted by a partial query.
+	for _, path := range b.layout.pointers {
+		field := row.FieldByIndex(path)
+		if field.IsNil() {
+			field.Set(reflect.New(field.Type().Elem()))
+		}
+	}
+	positional := len(b.layout.tagged) == 0
+	for i := range b.values {
+		if b.paths[i] == nil {
+			continue
+		}
+		field := row.FieldByIndex(b.paths[i])
+		// Positional scans target the pointee, tagged scans the field itself.
+		if positional {
+			field = reflect.Indirect(field)
+		}
+		b.values[i] = field.Addr().Interface()
+	}
+	return b.values, nil
 }
 
 func parseTagName(field reflect.StructField) string {
@@ -241,7 +299,8 @@ func unmarshalRow(v any, scanner rowsScanner, strict bool) error {
 			return err
 		}
 
-		values, err := mapStructFieldsIntoSlice(rve, columns, strict)
+		binder := newRowBinder(rte, columns, strict)
+		values, err := binder.bind(rve)
 		if err != nil {
 			return err
 		}
@@ -303,13 +362,13 @@ func unmarshalRows(v any, scanner rowsScanner, strict bool) error {
 				return err
 			}
 
-			var bind func(reflect.Value) ([]any, error)
+			var binder rowBinder
 			for scanner.Next() {
-				if bind == nil {
-					bind = newRowBinder(base, columns, strict)
+				if binder.layout == nil {
+					binder = newRowBinder(base, columns, strict)
 				}
 				value := reflect.New(base)
-				values, err := bind(value)
+				values, err := binder.bind(value.Elem())
 				if err != nil {
 					return err
 				}

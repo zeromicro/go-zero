@@ -76,6 +76,83 @@ func TestUnmarshalRowsPositionalPointers(t *testing.T) {
 	})
 }
 
+func TestUnmarshalRowsEmbeddedPointers(t *testing.T) {
+	type Info struct {
+		Name *string `db:"name"`
+	}
+	type Details struct {
+		*Info
+		ID int64 `db:"id"`
+	}
+	type row struct {
+		*Details
+		Active bool `db:"active"`
+	}
+
+	for _, tc := range []struct {
+		name string
+		rows *sqlmock.Rows
+	}{
+		{"full", sqlmock.NewRows([]string{"active", "name", "id"}).
+			AddRow(true, "first", 1).AddRow(false, nil, 2)},
+		{"partial", sqlmock.NewRows([]string{"id", "name"}).
+			AddRow(1, "first").AddRow(2, nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+				mock.ExpectQuery("select").WillReturnRows(tc.rows)
+				var got []row
+				err := query(context.Background(), db, func(rows *sql.Rows) error {
+					return unmarshalRows(&got, rows, tc.name == "full")
+				}, "select")
+				require.NoError(t, err)
+				require.Len(t, got, 2)
+				require.NotSame(t, got[0].Details, got[1].Details)
+				require.NotSame(t, got[0].Info, got[1].Info)
+				require.Equal(t, "first", *got[0].Name)
+				require.Nil(t, got[1].Name)
+				require.EqualValues(t, 1, got[0].ID)
+				require.EqualValues(t, 2, got[1].ID)
+				require.Equal(t, tc.name == "full", got[0].Active)
+			})
+		})
+	}
+}
+
+func TestUnmarshalRowExistingEmbeddedPointer(t *testing.T) {
+	type Info struct {
+		ID int64 `db:"id"`
+	}
+	type row struct {
+		*Info
+		ID int64 `db:"id"`
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
+		info := &Info{ID: 7}
+		got := row{Info: info}
+		err := query(context.Background(), db, func(rows *sql.Rows) error {
+			return unmarshalRow(&got, rows, false)
+		}, "select")
+		require.NoError(t, err)
+		require.Same(t, info, got.Info)
+		require.EqualValues(t, 7, got.Info.ID)
+		require.EqualValues(t, 9, got.ID)
+	})
+}
+
+func TestRecursiveRowLayout(t *testing.T) {
+	type Recursive struct {
+		*Recursive
+	}
+	var rows []Recursive
+	scanner := &benchRows{columns: []string{"id"}}
+	require.NoError(t, unmarshalRows(&rows, scanner, true))
+	scanner.remaining = 1
+	require.ErrorIs(t, unmarshalRows(&rows, scanner, true), ErrUnsupportedValueType)
+}
+
 type benchRow struct {
 	ID      int64  `db:"id"`
 	Name    string `db:"name"`
@@ -102,6 +179,24 @@ func (r *benchRows) Next() bool {
 func (r *benchRows) Scan(...any) error { return nil }
 
 func BenchmarkUnmarshalStructRows(b *testing.B) {
+	type Identity struct {
+		ID   int64  `db:"id"`
+		Name string `db:"name"`
+	}
+	type embeddedRow struct {
+		Identity
+		Email   string `db:"email"`
+		Status  int64  `db:"status"`
+		Version int64  `db:"version"`
+		Address string `db:"address"`
+		Phone   string `db:"phone"`
+		Note    string `db:"note"`
+	}
+	b.Run("flat", benchmarkRowsOf[benchRow])
+	b.Run("embedded", benchmarkRowsOf[embeddedRow])
+}
+
+func benchmarkRowsOf[T any](b *testing.B) {
 	for _, tc := range []struct {
 		name  string
 		count int
@@ -113,7 +208,7 @@ func BenchmarkUnmarshalStructRows(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				rows.remaining = tc.count
-				var dst []benchRow
+				var dst []T
 				if err := unmarshalRows(&dst, rows, true); err != nil {
 					b.Fatal(err)
 				}
