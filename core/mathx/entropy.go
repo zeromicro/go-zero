@@ -11,13 +11,13 @@ func CalcEntropy(m map[any]int) float64 {
 	}
 
 	var entropy float64
-	var total int
+	var total float64
 	for _, v := range m {
-		total += v
+		total += float64(v)
 	}
 
 	for _, v := range m {
-		proba := float64(v) / float64(total)
+		proba := float64(v) / total
 		if proba < epsilon {
 			proba = epsilon
 		}
