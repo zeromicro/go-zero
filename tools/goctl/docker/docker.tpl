@@ -15,6 +15,7 @@ ADD go.sum .
 RUN go mod download
 COPY . .
 
+# Remove grpcnotrace if you need grpc.EnableTracing.
 RUN go build -tags grpcnotrace -ldflags="-s -w" -o /app/{{.ExeFile}} {{.GoMainFrom}}
 
 
