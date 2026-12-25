@@ -1,10 +1,16 @@
 package mathx
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestCalcEntropyLargeCounts(t *testing.T) {
+	counts := map[any]int{"a": math.MaxInt, "b": math.MaxInt}
+	assert.InDelta(t, 1, CalcEntropy(counts), 1e-12)
+}
 
 func TestCalcEntropy(t *testing.T) {
 	const total = 1000
