@@ -317,6 +317,68 @@ func TestUnmarshalDurationMap(t *testing.T) {
 	assert.ErrorContains(t, UnmarshalKey(m, &in), "5 seconds")
 }
 
+func TestUnmarshalDurationSlicePointers(t *testing.T) {
+	seconds := []time.Duration{time.Second}
+	t.Run("slice", func(t *testing.T) {
+		var in struct {
+			D []*[]time.Duration
+		}
+		err := UnmarshalKey(map[string]any{"D": []any{[]any{"1s"}, []any{}}}, &in)
+		assert.NoError(t, err)
+		assert.Equal(t, []*[]time.Duration{&seconds, {}}, in.D)
+	})
+
+	t.Run("named slice", func(t *testing.T) {
+		type delays []time.Duration
+		var in struct {
+			D []*delays
+		}
+		err := UnmarshalKey(map[string]any{"D": []any{[]any{"1s"}, []any{}}}, &in)
+		assert.NoError(t, err)
+		assert.Equal(t, []*delays{{time.Second}, {}}, in.D)
+	})
+
+	t.Run("map", func(t *testing.T) {
+		var in struct {
+			D map[string]*[]time.Duration
+		}
+		err := UnmarshalKey(map[string]any{"D": map[string]any{"a": []any{"1s"}, "b": []any{}}}, &in)
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]*[]time.Duration{"a": &seconds, "b": {}}, in.D)
+	})
+}
+
+func TestUnmarshalDurationCollectionsFromString(t *testing.T) {
+	var in struct {
+		Slice []*time.Duration
+		Map   map[string]time.Duration
+		Ptrs  map[string]*time.Duration
+	}
+	in.Map = map[string]time.Duration{"keep": time.Minute}
+	m := map[string]any{
+		"Slice": `["1s",20]`,
+		"Map":   `{"a":"5s","b":20,"c":null}`,
+		"Ptrs":  `{"a":"1s","b":null}`,
+	}
+	second, nanos := time.Second, time.Duration(20)
+	if assert.NoError(t, UnmarshalKey(m, &in)) {
+		assert.Equal(t, []*time.Duration{&second, &nanos}, in.Slice)
+		assert.Equal(t, map[string]time.Duration{"keep": time.Minute, "a": 5 * time.Second, "b": 20, "c": 0}, in.Map)
+		assert.Equal(t, map[string]*time.Duration{"a": &second, "b": nil}, in.Ptrs)
+	}
+
+	m["Map"] = `{"a":"bad"}`
+	assert.ErrorContains(t, UnmarshalKey(m, &in), "bad")
+	for _, invalid := range []string{`{`, `{"a":false}`, `{"a":1.5}`} {
+		m["Map"] = invalid
+		assert.Error(t, UnmarshalKey(m, &in))
+	}
+
+	m["Map"] = "null"
+	assert.NoError(t, UnmarshalKey(m, &in))
+	assert.Nil(t, in.Map)
+}
+
 func TestUnmarshalDurationPtrDefault(t *testing.T) {
 	type inner struct {
 		Int      int            `key:"int"`
