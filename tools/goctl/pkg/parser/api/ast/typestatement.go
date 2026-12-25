@@ -73,7 +73,7 @@ func (t *TypeGroupStmt) CommentGroup() (head, leading CommentGroup) {
 }
 
 func (t *TypeGroupStmt) Format(prefix ...string) string {
-	if len(t.ExprList) == 0 {
+	if len(t.ExprList) == 0 && !hasInnerComment(t.LParen, t.RParen) {
 		return ""
 	}
 	w := NewBufferWriter()
@@ -699,7 +699,7 @@ func (t *StructDataType) CommentGroup() (head, leading CommentGroup) {
 
 func (t *StructDataType) Format(prefix ...string) string {
 	w := NewBufferWriter()
-	if len(t.Elements) == 0 {
+	if len(t.Elements) == 0 && !hasInnerComment(t.LBrace, t.RBrace) {
 		lbrace := transferTokenNode(t.LBrace, withTokenNodePrefix(prefix...), ignoreLeadingComment())
 		rbrace := transferTokenNode(t.RBrace, ignoreHeadComment())
 		brace := transferNilInfixNode([]*TokenNode{lbrace, rbrace})

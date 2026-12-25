@@ -27,17 +27,14 @@ func (a *AtServerStmt) CommentGroup() (head, leading CommentGroup) {
 }
 
 func (a *AtServerStmt) Format(prefix ...string) string {
-	if len(a.Values) == 0 {
-		return ""
-	}
 	var textList []string
 	for _, v := range a.Values {
-		if v.Value.IsZeroString() {
+		if v.Value.IsZeroString() && !v.HasHeadCommentGroup() && !v.HasLeadingCommentGroup() {
 			continue
 		}
 		textList = append(textList, v.Format())
 	}
-	if len(textList) == 0 {
+	if len(textList) == 0 && !hasInnerComment(a.LParen, a.RParen) {
 		return ""
 	}
 
@@ -130,17 +127,14 @@ func (a *AtDocGroupStmt) CommentGroup() (head, leading CommentGroup) {
 }
 
 func (a *AtDocGroupStmt) Format(prefix ...string) string {
-	if len(a.Values) == 0 {
-		return ""
-	}
 	var textList []string
 	for _, v := range a.Values {
-		if v.Value.IsZeroString() {
+		if v.Value.IsZeroString() && !v.HasHeadCommentGroup() && !v.HasLeadingCommentGroup() {
 			continue
 		}
 		textList = append(textList, v.Format(peekOne(prefix)+Indent))
 	}
-	if len(textList) == 0 {
+	if len(textList) == 0 && !hasInnerComment(a.LParen, a.RParen) {
 		return ""
 	}
 
@@ -210,6 +204,9 @@ func (s *ServiceStmt) Format(prefix ...string) string {
 	serviceNode := transferTokenNode(s.Service, withTokenNodePrefix(prefix...))
 	w.Write(withNode(serviceNode, s.Name, s.LBrace), expectSameLine())
 	if len(s.Routes) == 0 {
+		if hasInnerComment(s.LBrace, s.RBrace) {
+			w.NewLine()
+		}
 		w.Write(withNode(transferTokenNode(s.RBrace, withTokenNodePrefix(prefix...))))
 		return w.String()
 	}
@@ -397,29 +394,28 @@ func (r *RouteStmt) CommentGroup() (head, leading CommentGroup) {
 func (r *RouteStmt) Format(prefix ...string) string {
 	w := NewBufferWriter()
 	methodNode := transferTokenNode(r.Method, withTokenNodePrefix(prefix...), ignoreLeadingComment())
-	if r.Response != nil {
-		if r.Response.Body == nil {
-			r.Response.RParen = transferTokenNode(r.Response.RParen, ignoreHeadComment())
-			if r.Request != nil {
-				w.Write(withNode(methodNode, r.Path, r.Request), expectSameLine())
-			} else {
-				w.Write(withNode(methodNode, r.Path), expectSameLine())
-			}
+	path := transferTokenNode(r.Path.Value, ignoreHeadComment())
+	nodes := []Node{methodNode, path}
+	// Attach comments from omitted bodies to a copy of the last retained token.
+	last := path
+	if req := r.Request; req != nil {
+		if req.canOmit() {
+			last.LeadingCommentGroup = append(last.LeadingCommentGroup, req.RParen.LeadingCommentGroup...)
 		} else {
-			r.Response.RParen = transferTokenNode(r.Response.RParen, ignoreHeadComment())
-			if r.Request != nil {
-				w.Write(withNode(methodNode, r.Path, r.Request, r.Returns, r.Response), expectSameLine())
-			} else {
-				w.Write(withNode(methodNode, r.Path, r.Returns, r.Response), expectSameLine())
-			}
+			request := *req
+			request.RParen = transferTokenNode(req.RParen)
+			last = request.RParen
+			nodes = append(nodes, &request)
 		}
-	} else if r.Request != nil {
-		r.Request.RParen = transferTokenNode(r.Request.RParen, ignoreHeadComment())
-		w.Write(withNode(methodNode, r.Path, r.Request), expectSameLine())
-	} else {
-		pathNode := transferTokenNode(r.Path.Value, ignoreHeadComment())
-		w.Write(withNode(methodNode, pathNode), expectSameLine())
 	}
+	if resp := r.Response; resp != nil {
+		if resp.canOmit() && !r.Returns.HasHeadCommentGroup() && !r.Returns.HasLeadingCommentGroup() {
+			last.LeadingCommentGroup = append(last.LeadingCommentGroup, resp.RParen.LeadingCommentGroup...)
+		} else {
+			nodes = append(nodes, r.Returns, resp)
+		}
+	}
+	w.Write(withNode(nodes...), expectSameLine())
 	return w.String()
 }
 
@@ -491,10 +487,15 @@ func (b *BodyStmt) CommentGroup() (head, leading CommentGroup) {
 	return b.LParen.HeadCommentGroup, b.RParen.LeadingCommentGroup
 }
 
+func (b *BodyStmt) canOmit() bool {
+	return b.Body == nil && !b.HasHeadCommentGroup() && !hasInnerComment(b.LParen, b.RParen)
+}
+
 func (b *BodyStmt) Format(...string) string {
 	w := NewBufferWriter()
 	if b.Body == nil {
-		return ""
+		w.Write(withNode(b.LParen, b.RParen), withInfix(NilIndent), expectSameLine())
+		return w.String()
 	}
 	w.Write(withNode(b.LParen, b.Body, b.RParen), withInfix(NilIndent), expectSameLine())
 	return w.String()

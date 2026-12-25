@@ -224,6 +224,12 @@ func transferTokenNode(node *TokenNode, opt ...tokenNodeOption) *TokenNode {
 	return result
 }
 
+// hasInnerComment reports whether there is a comment between the brackets of a
+// group without elements.
+func hasInnerComment(left, right *TokenNode) bool {
+	return left.HasLeadingCommentGroup() || right.HasHeadCommentGroup()
+}
+
 func ignoreHeadComment() tokenNodeOption {
 	return func(o *tokenNodeOpt) {
 		o.ignoreHeadComment = true

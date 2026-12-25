@@ -1056,8 +1056,9 @@ S // ee
 				expected: `type T = {}`,
 			},
 			{
-				input:    `type T /*aa*/{/*xx*/}// cc`,
-				expected: `type T /*aa*/ {} // cc`,
+				input: `type T /*aa*/{/*xx*/}// cc`,
+				expected: `type T /*aa*/ { /*xx*/
+} // cc`,
 			},
 			{
 				input: `/*aa*/type// bb
@@ -1071,7 +1072,9 @@ type // bb
 /*dd*/
 T // ee
 /*ff*/
-{} // cc`,
+{ //
+/*xx*/
+} // cc`,
 			},
 			{
 				input: `type T {
@@ -1474,6 +1477,174 @@ get /bar (Baz) returns ();
 			},
 		},
 	})
+}
+
+// Comments in a group without elements, for example because all of them are
+// commented out, must not get lost.
+func TestFormat_EmptyGroupComment(t *testing.T) {
+	testRun(t, []formatData{
+		{
+			input: `type T {
+// TODO: add fields
+}`,
+			expected: `type T {
+// TODO: add fields
+}`,
+		},
+		{
+			input: `type A {
+B { // nothing yet
+} // tail
+}`,
+			expected: `type A {
+	B { // nothing yet
+	} // tail
+}`,
+		},
+		{
+			input: `type (
+// A {}
+)`,
+			expected: `type (
+// A {}
+)`,
+		},
+		{
+			input: `info (
+// title: "foo"
+)`,
+			expected: `info (
+// title: "foo"
+)`,
+		},
+		{
+			input: `info (
+title: "" // TODO: add title
+)`,
+			expected: `info (
+	title: "" // TODO: add title
+)`,
+		},
+		{
+			input: `import (
+// "foo.api"
+)`,
+			expected: `import (
+// "foo.api"
+)`,
+		},
+		{
+			input: `@server (
+// jwt: Auth
+)
+service foo {
+// no routes yet
+}`,
+			expected: `@server (
+// jwt: Auth
+)
+service foo {
+// no routes yet
+}`,
+		},
+		{
+			input: `service foo { // no routes yet
+}`,
+			expected: `service foo { // no routes yet
+}`,
+		},
+		{
+			input: `service foo {
+@doc (
+// summary: "foo"
+)
+@handler foo
+get /foo
+}`,
+			expected: `service foo {
+	@doc (
+	// summary: "foo"
+	)
+	@handler foo
+	get /foo
+}`,
+		},
+	})
+}
+
+func TestFormat_EmptyBodyComment(t *testing.T) {
+	testRun(t, []formatData{
+		{
+			input: `service foo {
+@handler a
+post /a () // a
+
+@handler b
+post /b returns () // b
+
+@handler c
+post /c (Foo) returns () // c
+
+@handler d
+post /d () returns () // d
+
+@handler e
+post /e () returns (Foo) // e
+
+@handler f
+post /f ()
+}`,
+			expected: `service foo {
+	@handler a
+	post /a // a
+
+	@handler b
+	post /b // b
+
+	@handler c
+	post /c (Foo) // c
+
+	@handler d
+	post /d // d
+
+	@handler e
+	post /e returns (Foo) // e
+
+	@handler f
+	post /f
+}`,
+		},
+	})
+}
+
+func TestFormat_RouteComments(t *testing.T) {
+	for _, tc := range []struct{ input, expected string }{
+		{"post /foo (Foo\n// note\n) returns () // tail", "post /foo (Foo\n// note\n) // tail"},
+		{"post /foo (Foo\n// note\n) returns ()", "post /foo (Foo\n// note\n)"},
+		{"post /foo returns /* note */ ()", "post /foo returns /* note */ ()"},
+		{"post /foo (// note\n) returns () // tail", "post /foo ( // note\n) // tail"},
+		{"post /foo (/* TODO */)", "post /foo ( /* TODO */)"},
+		{"post /foo returns (/* TODO */)", "post /foo returns ( /* TODO */)"},
+		{"post /foo (\n// TODO\n) returns (Foo)", "post /foo (\n// TODO\n) returns (Foo)"},
+		{"post /foo () /* request */ returns (Foo)", "post /foo /* request */ returns (Foo)"},
+		{"post /foo () // request\nreturns (Foo)", "post /foo // request\nreturns (Foo)"},
+		{"post /foo () /* request */ returns () // tail", "post /foo /* request */ // tail"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			source := "service foo {\n@handler foo\n" + tc.input + "\n}"
+			expected := "service foo {\n\t@handler foo\n\t" + tc.expected + "\n}\n\n"
+			for range 2 {
+				var buf bytes.Buffer
+				if err := Source([]byte(source), &buf); err != nil {
+					t.Fatal(err)
+				}
+				source = buf.String()
+				if !assert.Equal(t, expected, source) {
+					break
+				}
+			}
+		})
+	}
 }
 
 func TestFormat_error(t *testing.T) {
