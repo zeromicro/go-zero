@@ -33,13 +33,18 @@ var (
 	durationType        = reflect.TypeOf(time.Duration(0))
 	cacheKeys           = make(map[string][]string)
 	cacheKeysLock       sync.Mutex
-	defaultCache        = make(map[string]any)
+	defaultCache        = make(map[sliceDefaultKey]any)
 	defaultCacheLock    sync.Mutex
 	emptyMap            = map[string]any{}
 	emptyValue          = reflect.ValueOf(lang.Placeholder)
 )
 
 type (
+	sliceDefaultKey struct {
+		elemType reflect.Type
+		value    string
+	}
+
 	// Unmarshaler is used to unmarshal with the given tag key.
 	Unmarshaler struct {
 		key  string
@@ -270,19 +275,24 @@ func (u *Unmarshaler) fillSliceValue(slice reflect.Value, index int,
 func (u *Unmarshaler) fillSliceWithDefault(derefedType reflect.Type, value reflect.Value,
 	defaultValue, fullName string) error {
 	baseFieldType := Deref(derefedType.Elem())
-	baseFieldKind := baseFieldType.Kind()
+	key := sliceDefaultKey{elemType: baseFieldType, value: defaultValue}
 	defaultCacheLock.Lock()
-	slice, ok := defaultCache[defaultValue]
+	slice, ok := defaultCache[key]
 	defaultCacheLock.Unlock()
 	if !ok {
-		if baseFieldKind == reflect.String || baseFieldType == durationType {
+		if baseFieldType.Kind() == reflect.String {
 			slice = parseGroupedSegments(defaultValue)
 		} else if err := jsonx.UnmarshalFromString(defaultValue, &slice); err != nil {
-			return err
+			if baseFieldType != durationType {
+				return err
+			}
+
+			// Also accept unquoted durations such as [1s,200ms].
+			slice = parseGroupedSegments(defaultValue)
 		}
 
 		defaultCacheLock.Lock()
-		defaultCache[defaultValue] = slice
+		defaultCache[key] = slice
 		defaultCacheLock.Unlock()
 	}
 

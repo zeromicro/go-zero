@@ -277,6 +277,23 @@ func TestUnmarshalDurationSlice(t *testing.T) {
 	assert.ErrorContains(t, UnmarshalKey(m, &in), "5 seconds")
 }
 
+func TestUnmarshalDurationSliceDefaults(t *testing.T) {
+	var in struct {
+		Empty   []time.Duration `key:"empty,default=[]"`
+		Ints    []int           `key:"ints,default=[]"`
+		Strings []string        `key:"strings,default=[\"123\",\"456\"]"`
+		Numbers []time.Duration `key:"numbers,default=[\"123\",\"456\"]"`
+		Quoted  []time.Duration `key:"quoted,default=[\"1s\",\"200ms\"]"`
+	}
+
+	err := UnmarshalKey(map[string]any{}, &in)
+	assert.NoError(t, err)
+	assert.Equal(t, []time.Duration{}, in.Empty)
+	assert.Equal(t, []int{}, in.Ints)
+	assert.Equal(t, []time.Duration{123, 456}, in.Numbers)
+	assert.Equal(t, []time.Duration{time.Second, 200 * time.Millisecond}, in.Quoted)
+}
+
 func TestUnmarshalDurationMap(t *testing.T) {
 	type inner struct {
 		Durations    map[string]time.Duration   `key:"durations"`
