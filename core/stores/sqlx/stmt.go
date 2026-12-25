@@ -286,7 +286,7 @@ func (e *realSqlGuard) finish(ctx context.Context, err error) {
 	if slow {
 		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, stmt)
 		metricSlowCount.Inc(e.command)
-	} else if e.logStmt && logSql.True() {
+	} else if e.shouldLogStmt() {
 		logx.WithContext(ctx).WithDuration(duration).Infof("sql %s: %s", e.command, stmt)
 	}
 
@@ -297,13 +297,18 @@ func (e *realSqlGuard) finish(ctx context.Context, err error) {
 	metricReqDur.ObserveFloat(float64(duration)/float64(time.Millisecond), e.command)
 }
 
+func (e *realSqlGuard) shouldLogStmt() bool {
+	return e.logStmt && logSql.True()
+}
+
 func (e *realSqlGuard) start(q string, args ...any) error {
-	stmt, err := formatSQL(q, args, e.logStmt)
+	render := e.shouldLogStmt()
+	stmt, err := formatSQL(q, args, render)
 	if err != nil {
 		return err
 	}
 
-	if e.logStmt {
+	if render {
 		e.stmt = stmt
 	} else {
 		e.stmt, e.deferredArgs = q, args

@@ -595,13 +595,29 @@ func TestWithoutStmtLog(t *testing.T) {
 			}
 		}
 
-		var arg countedArg
-		mock.ExpectExec("UPDATE users").WillReturnResult(sqlmock.NewResult(0, 1))
-		_, err := quiet.Exec("UPDATE users SET active = ?", &arg)
-		assert.NoError(t, err)
-		assert.Zero(t, arg.calls)
+		checkDeferredLogging := func(conn SqlConn) {
+			t.Helper()
+			defer SetSlowThreshold(slowThreshold.Load())
+			defer logs.Reset()
 
-		_, err = quiet.Exec("UPDATE users SET active = ? WHERE id = ?", 1)
+			var arg countedArg
+			mock.ExpectExec("UPDATE users").WillReturnResult(sqlmock.NewResult(0, 1))
+			_, err := conn.Exec("UPDATE users SET active = ?", &arg)
+			assert.NoError(t, err)
+			assert.Zero(t, arg.calls)
+			assert.Empty(t, logs.String())
+
+			SetSlowThreshold(-time.Second)
+			mock.ExpectExec("UPDATE users").WillReturnError(errMockedPlaceholder)
+			_, err = conn.Exec("UPDATE users SET active = ?", &arg)
+			assert.ErrorIs(t, err, errMockedPlaceholder)
+			assert.Equal(t, 1, arg.calls)
+			assert.Contains(t, logs.String(), "slowcall - UPDATE users SET active = 42")
+			assert.Contains(t, logs.String(), errMockedPlaceholder.Error())
+		}
+
+		checkDeferredLogging(quiet)
+		_, err := quiet.Exec("UPDATE users SET active = ? WHERE id = ?", 1)
 		assert.ErrorContains(t, err, "only 1 arguments provided")
 
 		run(quiet)
@@ -620,16 +636,6 @@ func TestWithoutStmtLog(t *testing.T) {
 		assert.Contains(t, logs.String(), "sql execStmt: DELETE FROM users")
 
 		logs.Reset()
-		SetSlowThreshold(-time.Second)
-		mock.ExpectExec("UPDATE users").WillReturnError(errMockedPlaceholder)
-		_, err = quiet.Exec("UPDATE users SET active = ?", &arg)
-		assert.ErrorIs(t, err, errMockedPlaceholder)
-		assert.Equal(t, 1, arg.calls)
-		assert.Contains(t, logs.String(), "slowcall - UPDATE users SET active = 42")
-		assert.Contains(t, logs.String(), errMockedPlaceholder.Error())
-
-		logs.Reset()
-		SetSlowThreshold(time.Hour)
 		mock.ExpectExec("UPDATE users").WillReturnError(errMockedPlaceholder)
 		_, err = quiet.Exec("UPDATE users SET active = ?", 0)
 		assert.ErrorIs(t, err, errMockedPlaceholder)
@@ -640,5 +646,6 @@ func TestWithoutStmtLog(t *testing.T) {
 		defer logSql.Set(true)
 		run(normal)
 		assert.Empty(t, logs.String())
+		checkDeferredLogging(normal)
 	})
 }
