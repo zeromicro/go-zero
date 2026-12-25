@@ -245,6 +245,140 @@ func TestUnmarshalDurationPtr(t *testing.T) {
 	}
 }
 
+func TestUnmarshalDurationSlice(t *testing.T) {
+	type inner struct {
+		Durations    []time.Duration   `key:"durations"`
+		PtrDurations []*time.Duration  `key:"ptrs"`
+		Nested       [][]time.Duration `key:"nested"`
+		FromString   []time.Duration   `key:"fromString"`
+		Numbers      []time.Duration   `key:"numbers"`
+		Default      []time.Duration   `key:"default,default=[1s,200ms]"`
+	}
+	m := map[string]any{
+		"durations":  []any{"5s", "100ms"},
+		"ptrs":       []any{"1h"},
+		"nested":     []any{[]any{"1s"}, []any{"2s", "3s"}},
+		"fromString": `["1m","2m"]`,
+		"numbers":    []any{json.Number("5"), "10"},
+	}
+
+	var in inner
+	if assert.NoError(t, UnmarshalKey(m, &in)) {
+		assert.Equal(t, []time.Duration{5 * time.Second, 100 * time.Millisecond}, in.Durations)
+		assert.Len(t, in.PtrDurations, 1)
+		assert.Equal(t, time.Hour, *in.PtrDurations[0])
+		assert.Equal(t, [][]time.Duration{{time.Second}, {2 * time.Second, 3 * time.Second}}, in.Nested)
+		assert.Equal(t, []time.Duration{time.Minute, 2 * time.Minute}, in.FromString)
+		assert.Equal(t, []time.Duration{5, 10}, in.Numbers)
+		assert.Equal(t, []time.Duration{time.Second, 200 * time.Millisecond}, in.Default)
+	}
+
+	m["durations"] = []any{"5 seconds"}
+	assert.ErrorContains(t, UnmarshalKey(m, &in), "5 seconds")
+}
+
+func TestUnmarshalDurationSliceDefaults(t *testing.T) {
+	var in struct {
+		Empty   []time.Duration `key:"empty,default=[]"`
+		Ints    []int           `key:"ints,default=[]"`
+		Strings []string        `key:"strings,default=[\"123\",\"456\"]"`
+		Numbers []time.Duration `key:"numbers,default=[\"123\",\"456\"]"`
+		Quoted  []time.Duration `key:"quoted,default=[\"1s\",\"200ms\"]"`
+	}
+
+	err := UnmarshalKey(map[string]any{}, &in)
+	assert.NoError(t, err)
+	assert.Equal(t, []time.Duration{}, in.Empty)
+	assert.Equal(t, []int{}, in.Ints)
+	assert.Equal(t, []time.Duration{123, 456}, in.Numbers)
+	assert.Equal(t, []time.Duration{time.Second, 200 * time.Millisecond}, in.Quoted)
+}
+
+func TestUnmarshalDurationMap(t *testing.T) {
+	type inner struct {
+		Durations    map[string]time.Duration   `key:"durations"`
+		PtrDurations map[string]*time.Duration  `key:"ptrs"`
+		Slices       map[string][]time.Duration `key:"slices"`
+	}
+	m := map[string]any{
+		"durations": map[string]any{"/a": "5s", "/b": json.Number("10")},
+		"ptrs":      map[string]any{"/a": "1h"},
+		"slices":    map[string]any{"/a": []any{"1s", "2s"}},
+	}
+
+	var in inner
+	if assert.NoError(t, UnmarshalKey(m, &in)) {
+		assert.Equal(t, map[string]time.Duration{"/a": 5 * time.Second, "/b": 10}, in.Durations)
+		assert.Equal(t, time.Hour, *in.PtrDurations["/a"])
+		assert.Equal(t, map[string][]time.Duration{"/a": {time.Second, 2 * time.Second}}, in.Slices)
+	}
+
+	m["durations"] = map[string]any{"/a": "5 seconds"}
+	assert.ErrorContains(t, UnmarshalKey(m, &in), "5 seconds")
+}
+
+func TestUnmarshalDurationSlicePointers(t *testing.T) {
+	seconds := []time.Duration{time.Second}
+	t.Run("slice", func(t *testing.T) {
+		var in struct {
+			D []*[]time.Duration
+		}
+		err := UnmarshalKey(map[string]any{"D": []any{[]any{"1s"}, []any{}}}, &in)
+		assert.NoError(t, err)
+		assert.Equal(t, []*[]time.Duration{&seconds, {}}, in.D)
+	})
+
+	t.Run("named slice", func(t *testing.T) {
+		type delays []time.Duration
+		var in struct {
+			D []*delays
+		}
+		err := UnmarshalKey(map[string]any{"D": []any{[]any{"1s"}, []any{}}}, &in)
+		assert.NoError(t, err)
+		assert.Equal(t, []*delays{{time.Second}, {}}, in.D)
+	})
+
+	t.Run("map", func(t *testing.T) {
+		var in struct {
+			D map[string]*[]time.Duration
+		}
+		err := UnmarshalKey(map[string]any{"D": map[string]any{"a": []any{"1s"}, "b": []any{}}}, &in)
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]*[]time.Duration{"a": &seconds, "b": {}}, in.D)
+	})
+}
+
+func TestUnmarshalDurationCollectionsFromString(t *testing.T) {
+	var in struct {
+		Slice []*time.Duration
+		Map   map[string]time.Duration
+		Ptrs  map[string]*time.Duration
+	}
+	in.Map = map[string]time.Duration{"keep": time.Minute}
+	m := map[string]any{
+		"Slice": `["1s",20]`,
+		"Map":   `{"a":"5s","b":20,"c":null}`,
+		"Ptrs":  `{"a":"1s","b":null}`,
+	}
+	second, nanos := time.Second, time.Duration(20)
+	if assert.NoError(t, UnmarshalKey(m, &in)) {
+		assert.Equal(t, []*time.Duration{&second, &nanos}, in.Slice)
+		assert.Equal(t, map[string]time.Duration{"keep": time.Minute, "a": 5 * time.Second, "b": 20, "c": 0}, in.Map)
+		assert.Equal(t, map[string]*time.Duration{"a": &second, "b": nil}, in.Ptrs)
+	}
+
+	m["Map"] = `{"a":"bad"}`
+	assert.ErrorContains(t, UnmarshalKey(m, &in), "bad")
+	for _, invalid := range []string{`{`, `{"a":false}`, `{"a":1.5}`} {
+		m["Map"] = invalid
+		assert.Error(t, UnmarshalKey(m, &in))
+	}
+
+	m["Map"] = "null"
+	assert.NoError(t, UnmarshalKey(m, &in))
+	assert.Nil(t, in.Map)
+}
+
 func TestUnmarshalDurationPtrDefault(t *testing.T) {
 	type inner struct {
 		Int      int            `key:"int"`

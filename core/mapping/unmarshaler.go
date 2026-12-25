@@ -33,13 +33,18 @@ var (
 	durationType        = reflect.TypeOf(time.Duration(0))
 	cacheKeys           = make(map[string][]string)
 	cacheKeysLock       sync.Mutex
-	defaultCache        = make(map[string]any)
+	defaultCache        = make(map[sliceDefaultKey]any)
 	defaultCacheLock    sync.Mutex
 	emptyMap            = map[string]any{}
 	emptyValue          = reflect.ValueOf(lang.Placeholder)
 )
 
 type (
+	sliceDefaultKey struct {
+		elemType reflect.Type
+		value    string
+	}
+
 	// Unmarshaler is used to unmarshal with the given tag key.
 	Unmarshaler struct {
 		key  string
@@ -112,17 +117,59 @@ func (u *Unmarshaler) fillMapFromString(value reflect.Value, mapValue any) error
 		return errValueNotSettable
 	}
 
+	var str string
 	switch v := mapValue.(type) {
 	case fmt.Stringer:
-		if err := jsonx.UnmarshalFromString(v.String(), value.Addr().Interface()); err != nil {
-			return err
-		}
+		str = v.String()
 	case string:
-		if err := jsonx.UnmarshalFromString(v, value.Addr().Interface()); err != nil {
-			return err
-		}
+		str = v
 	default:
 		return errUnsupportedType
+	}
+
+	t := value.Type()
+	if t.Kind() == reflect.Map && t.Key() == reflect.TypeFor[string]() && Deref(t.Elem()) == durationType &&
+		!value.Addr().Type().Implements(reflect.TypeFor[json.Unmarshaler]()) {
+		return fillDurationMapFromString(value, str)
+	}
+
+	return jsonx.UnmarshalFromString(str, value.Addr().Interface())
+}
+
+func fillDurationMapFromString(value reflect.Value, str string) error {
+	var entries map[string]any
+	if err := jsonx.UnmarshalFromString(str, &entries); err != nil {
+		return err
+	}
+
+	// Match encoding/json: null clears the map, while objects reuse existing entries.
+	if entries == nil {
+		value.SetZero()
+		return nil
+	}
+	if value.IsNil() {
+		value.Set(reflect.MakeMapWithSize(value.Type(), len(entries)))
+	}
+
+	elemType := value.Type().Elem()
+	for key, entry := range entries {
+		elem := reflect.New(elemType).Elem()
+		switch v := entry.(type) {
+		case nil:
+			// Keep the zero value.
+		case string:
+			if err := fillDurationElement(elemType, elem, v); err != nil {
+				return err
+			}
+		case json.Number:
+			if err := setValueFromString(durationType.Kind(), elem, v.String()); err != nil {
+				return err
+			}
+		default:
+			return errTypeMismatch
+		}
+
+		value.SetMapIndex(reflect.ValueOf(key), elem)
 	}
 
 	return nil
@@ -146,12 +193,12 @@ func (u *Unmarshaler) fillSlice(fieldType reflect.Type, value reflect.Value,
 	dereffedBaseType := Deref(baseType)
 	dereffedBaseKind := dereffedBaseType.Kind()
 	if refValue.Len() == 0 {
-		SetValue(fieldType, value, reflect.MakeSlice(reflect.SliceOf(baseType), 0, 0))
+		SetValue(fieldType, value, reflect.MakeSlice(Deref(fieldType), 0, 0))
 		return nil
 	}
 
 	var valid bool
-	conv := reflect.MakeSlice(reflect.SliceOf(baseType), refValue.Len(), refValue.Cap())
+	conv := reflect.MakeSlice(Deref(fieldType), refValue.Len(), refValue.Cap())
 
 	for i := 0; i < refValue.Len(); i++ {
 		ithValue := refValue.Index(i).Interface()
@@ -168,7 +215,7 @@ func (u *Unmarshaler) fillSlice(fieldType reflect.Type, value reflect.Value,
 				return err
 			}
 		case reflect.Slice:
-			if err := u.fillSlice(dereffedBaseType, conv.Index(i), ithValue, sliceFullName); err != nil {
+			if err := u.fillSlice(baseType, conv.Index(i), ithValue, sliceFullName); err != nil {
 				return err
 			}
 		default:
@@ -202,8 +249,8 @@ func (u *Unmarshaler) fillSliceFromString(fieldType reflect.Type, value reflect.
 	}
 
 	baseFieldType := Deref(fieldType).Elem()
-	baseFieldKind := baseFieldType.Kind()
-	conv := reflect.MakeSlice(reflect.SliceOf(baseFieldType), len(slice), cap(slice))
+	baseFieldKind := Deref(baseFieldType).Kind()
+	conv := reflect.MakeSlice(Deref(fieldType), len(slice), cap(slice))
 
 	for i := 0; i < len(slice); i++ {
 		if err := u.fillSliceValue(conv, i, baseFieldKind, slice[i], fullName); err != nil {
@@ -228,6 +275,10 @@ func (u *Unmarshaler) fillSliceValue(slice reflect.Value, index int,
 	case fmt.Stringer:
 		return setValueFromString(baseKind, ithVal, v.String())
 	case string:
+		if Deref(ithValType) == durationType {
+			return fillDurationElement(ithValType, ithVal, v)
+		}
+
 		return setValueFromString(baseKind, ithVal, v)
 	case map[string]any:
 		// deref to handle both pointer and non-pointer types.
@@ -266,19 +317,24 @@ func (u *Unmarshaler) fillSliceValue(slice reflect.Value, index int,
 func (u *Unmarshaler) fillSliceWithDefault(derefedType reflect.Type, value reflect.Value,
 	defaultValue, fullName string) error {
 	baseFieldType := Deref(derefedType.Elem())
-	baseFieldKind := baseFieldType.Kind()
+	key := sliceDefaultKey{elemType: baseFieldType, value: defaultValue}
 	defaultCacheLock.Lock()
-	slice, ok := defaultCache[defaultValue]
+	slice, ok := defaultCache[key]
 	defaultCacheLock.Unlock()
 	if !ok {
-		if baseFieldKind == reflect.String {
+		if baseFieldType.Kind() == reflect.String {
 			slice = parseGroupedSegments(defaultValue)
 		} else if err := jsonx.UnmarshalFromString(defaultValue, &slice); err != nil {
-			return err
+			if baseFieldType != durationType {
+				return err
+			}
+
+			// Also accept unquoted durations such as [1s,200ms].
+			slice = parseGroupedSegments(defaultValue)
 		}
 
 		defaultCacheLock.Lock()
-		defaultCache[defaultValue] = slice
+		defaultCache[key] = slice
 		defaultCacheLock.Unlock()
 	}
 
@@ -352,7 +408,7 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 
 		switch dereffedElemKind {
 		case reflect.Slice:
-			target := reflect.New(dereffedElemType)
+			target := reflect.New(elemType)
 			if err := u.fillSlice(elemType, target.Elem(), keythData, mapFullName); err != nil {
 				return emptyValue, err
 			}
@@ -387,6 +443,12 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 			switch v := keythData.(type) {
 			case bool, string:
 				val = reflect.ValueOf(v)
+				if s, ok := v.(string); ok && dereffedElemType == durationType {
+					val = reflect.New(durationType).Elem()
+					if err := fillDurationElement(durationType, val, s); err != nil {
+						return emptyValue, err
+					}
+				}
 			case json.Number:
 				val = reflect.New(dereffedElemType).Elem()
 				if err := setValueFromString(dereffedElemKind, val, v.String()); err != nil {
@@ -1067,6 +1129,17 @@ func createValuer(v valuerWithParent, opts *fieldOptionsWithContext) valuerWithP
 		current: v,
 		parent:  v.Parent(),
 	}
+}
+
+// fillDurationElement fills value, an element of a slice or a map, from dur.
+// A string without a unit is taken as nanoseconds, like a number.
+func fillDurationElement(elemType reflect.Type, value reflect.Value, dur string) error {
+	err := fillDurationValue(elemType, value, dur)
+	if err != nil && setValueFromString(durationType.Kind(), value, dur) == nil {
+		return nil
+	}
+
+	return err
 }
 
 func fillDurationValue(fieldType reflect.Type, value reflect.Value, dur string) error {
