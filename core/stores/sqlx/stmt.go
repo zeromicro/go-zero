@@ -42,11 +42,11 @@ type (
 	}
 
 	statement struct {
-		runner sqlRunner
 		query  string
 		stmt   *sql.Stmt
 		brk    breaker.Breaker
 		accept breaker.Acceptable
+		runner sqlRunner
 	}
 
 	stmtConn interface {
@@ -248,11 +248,11 @@ type (
 	nilGuard struct{}
 
 	realSqlGuard struct {
-		disableStmtLog bool
 		command        string
 		stmt           string
-		args           []any
+		deferredArgs   []any
 		startTime      time.Duration
+		disableStmtLog bool
 	}
 )
 
@@ -277,20 +277,21 @@ func (n nilGuard) finish(_ context.Context, _ error) {
 func (e *realSqlGuard) finish(ctx context.Context, err error) {
 	duration := timex.Since(e.startTime)
 	slow := duration > slowThreshold.Load()
-	if len(e.args) > 0 && (slow || err != nil) {
+	stmt := e.stmt
+	if len(e.deferredArgs) > 0 && (slow || err != nil) {
 		// start already validated the placeholders against the same arguments.
-		e.stmt, _ = format(e.stmt, e.args...)
+		stmt, _ = format(stmt, e.deferredArgs...)
 	}
 
 	if slow {
-		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, e.stmt)
+		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, stmt)
 		metricSlowCount.Inc(e.command)
 	} else if !e.disableStmtLog && logSql.True() {
-		logx.WithContext(ctx).WithDuration(duration).Infof("sql %s: %s", e.command, e.stmt)
+		logx.WithContext(ctx).WithDuration(duration).Infof("sql %s: %s", e.command, stmt)
 	}
 
 	if err != nil {
-		logSqlError(ctx, e.stmt, err)
+		logSqlError(ctx, stmt, err)
 	}
 
 	metricReqDur.ObserveFloat(float64(duration)/float64(time.Millisecond), e.command)
@@ -303,7 +304,7 @@ func (e *realSqlGuard) start(q string, args ...any) error {
 	}
 
 	if e.disableStmtLog {
-		e.stmt, e.args = q, args
+		e.stmt, e.deferredArgs = q, args
 	} else {
 		e.stmt = stmt
 	}

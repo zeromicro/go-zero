@@ -20,8 +20,8 @@ type (
 	}
 
 	txSession struct {
-		runner sqlRunner
 		*sql.Tx
+		runner sqlRunner
 	}
 )
 
@@ -74,10 +74,10 @@ func (t txSession) PrepareCtx(ctx context.Context, q string) (stmtSession StmtSe
 	}
 
 	return statement{
-		runner: t.runner,
 		query:  q,
 		stmt:   stmt,
 		brk:    breaker.NopBreaker(),
+		runner: t.runner,
 	}, nil
 }
 

@@ -195,11 +195,11 @@ func (db *commonSqlConn) PrepareCtx(ctx context.Context, query string) (stmt Stm
 		}
 
 		stmt = statement{
-			runner: db.runner,
 			query:  query,
 			stmt:   st,
 			brk:    db.brk,
 			accept: db.acceptable,
+			runner: db.runner,
 		}
 		return nil
 	}, db.acceptable)
