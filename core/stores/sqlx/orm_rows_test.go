@@ -3,6 +3,7 @@ package sqlx
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -73,6 +74,41 @@ func TestUnmarshalRowsPositionalPointers(t *testing.T) {
 		require.Len(t, result, 2)
 		require.EqualValues(t, 1, *result[0].ID)
 		require.EqualValues(t, 2, *result[1].ID)
+	})
+}
+
+func TestUnmarshalRowDoublePointerFallback(t *testing.T) {
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		scan := func(dst any, value driver.Value) {
+			t.Helper()
+			mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(value))
+			err := query(context.Background(), db, func(rows *sql.Rows) error {
+				return unmarshalRow(dst, rows, true)
+			}, "select")
+			require.NoError(t, err)
+		}
+
+		// Positional scans target the inner pointer and preserve the outer one.
+		var id *int64
+		positional := struct{ ID **int64 }{ID: &id}
+		scan(&positional, int64(42))
+		require.Same(t, &id, positional.ID)
+		require.NotNil(t, id)
+		require.EqualValues(t, 42, *id)
+		scan(&positional, nil)
+		require.Same(t, &id, positional.ID)
+		require.Nil(t, id)
+
+		// Tagged scans target the field itself, so NULL clears the outer pointer.
+		tagged := struct {
+			ID **int64 `db:"id"`
+		}{ID: &id}
+		scan(&tagged, int64(7))
+		require.NotNil(t, tagged.ID)
+		require.NotNil(t, *tagged.ID)
+		require.EqualValues(t, 7, **tagged.ID)
+		scan(&tagged, nil)
+		require.Nil(t, tagged.ID)
 	})
 }
 
