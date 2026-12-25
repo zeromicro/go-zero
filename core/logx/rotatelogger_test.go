@@ -85,6 +85,20 @@ func TestDailyRotateRuleOutdatedFiles(t *testing.T) {
 		}
 		assert.NotEmpty(t, rule.OutdatedFiles())
 	})
+
+	t.Run("unclean filename", func(t *testing.T) {
+		dir := t.TempDir()
+		outdated := filepath.Join(dir, "test.log-"+time.Now().AddDate(0, 0, -3).Format(time.DateOnly))
+		current := filepath.Join(dir, "test.log-"+getNowDate())
+		assert.NoError(t, os.WriteFile(outdated, nil, defaultFileMode))
+		assert.NoError(t, os.WriteFile(current, nil, defaultFileMode))
+		rule := DailyRotateRule{
+			filename:  dir + "//test.log",
+			delimiter: "-",
+			days:      1,
+		}
+		assert.Equal(t, []string{outdated}, rule.OutdatedFiles())
+	})
 }
 
 func TestDailyRotateRuleShallRotate(t *testing.T) {
