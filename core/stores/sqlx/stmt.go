@@ -248,19 +248,19 @@ type (
 	nilGuard struct{}
 
 	realSqlGuard struct {
-		command        string
-		stmt           string
-		deferredArgs   []any
-		startTime      time.Duration
-		disableStmtLog bool
+		command      string
+		stmt         string
+		deferredArgs []any
+		startTime    time.Duration
+		logStmt      bool
 	}
 )
 
 func (r sqlRunner) newGuard(command string) sqlGuard {
 	if logSql.True() || logSlowSql.True() {
 		return &realSqlGuard{
-			command:        command,
-			disableStmtLog: r.disableStmtLog,
+			command: command,
+			logStmt: !r.disableStmtLog,
 		}
 	}
 
@@ -286,7 +286,7 @@ func (e *realSqlGuard) finish(ctx context.Context, err error) {
 	if slow {
 		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, stmt)
 		metricSlowCount.Inc(e.command)
-	} else if !e.disableStmtLog && logSql.True() {
+	} else if e.logStmt && logSql.True() {
 		logx.WithContext(ctx).WithDuration(duration).Infof("sql %s: %s", e.command, stmt)
 	}
 
@@ -298,15 +298,15 @@ func (e *realSqlGuard) finish(ctx context.Context, err error) {
 }
 
 func (e *realSqlGuard) start(q string, args ...any) error {
-	stmt, err := formatSQL(q, args, !e.disableStmtLog)
+	stmt, err := formatSQL(q, args, e.logStmt)
 	if err != nil {
 		return err
 	}
 
-	if e.disableStmtLog {
-		e.stmt, e.deferredArgs = q, args
-	} else {
+	if e.logStmt {
 		e.stmt = stmt
+	} else {
+		e.stmt, e.deferredArgs = q, args
 	}
 	e.startTime = timex.Now()
 
