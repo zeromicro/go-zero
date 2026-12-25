@@ -364,3 +364,15 @@ func TestDockerTemplateConfigOwnership(t *testing.T) {
 	require.Contains(t, out.String(), "COPY --chown=10001:10001 ./etc /app/etc\n")
 	require.Contains(t, out.String(), "USER 10001:10001\n")
 }
+
+func TestDockerTemplateBuildCommand(t *testing.T) {
+	tmpl, err := template.New("docker").Parse(dockerTemplate)
+	require.NoError(t, err)
+
+	var out strings.Builder
+	require.NoError(t, tmpl.Execute(&out, Docker{
+		BaseImage: "scratch", GoRelPath: "service/api", GoMainFrom: "service/api/api.go", ExeFile: "api",
+	}))
+	require.Contains(t, out.String(),
+		"\nRUN go build -tags grpcnotrace -ldflags=\"-s -w\" -o /app/api service/api/api.go\n")
+}
