@@ -36,11 +36,17 @@ type (
 		QueryRowsPartialCtx(ctx context.Context, v any, args ...any) error
 	}
 
+	// sqlRunner carries the connection's execution settings into transactions and prepared statements.
+	sqlRunner struct {
+		disableStmtLog bool
+	}
+
 	statement struct {
 		query  string
 		stmt   *sql.Stmt
 		brk    breaker.Breaker
 		accept breaker.Acceptable
+		runner sqlRunner
 	}
 
 	stmtConn interface {
@@ -66,7 +72,7 @@ func (s statement) ExecCtx(ctx context.Context, args ...any) (result sql.Result,
 	}()
 
 	err = s.brk.DoWithAcceptableCtx(ctx, func() error {
-		result, err = execStmt(ctx, s.stmt, s.query, args...)
+		result, err = s.runner.execStmt(ctx, s.stmt, s.query, args...)
 		return err
 	}, func(err error) bool {
 		return s.accept(err)
@@ -142,7 +148,7 @@ func (s statement) queryRows(ctx context.Context, scanFn func(any, rowsScanner) 
 	v any, args ...any) error {
 	var scanFailed bool
 	err := s.brk.DoWithAcceptableCtx(ctx, func() error {
-		return queryStmt(ctx, s.stmt, func(rows *sql.Rows) error {
+		return s.runner.queryStmt(ctx, s.stmt, func(rows *sql.Rows) error {
 			err := scanFn(v, rows)
 			if isScanFailed(err) {
 				scanFailed = true
@@ -175,8 +181,8 @@ func SetSlowThreshold(threshold time.Duration) {
 	slowThreshold.Set(threshold)
 }
 
-func exec(ctx context.Context, conn sessionConn, q string, args ...any) (sql.Result, error) {
-	guard := newGuard("exec")
+func (r sqlRunner) exec(ctx context.Context, conn sessionConn, q string, args ...any) (sql.Result, error) {
+	guard := r.newGuard("exec")
 	if err := guard.start(q, args...); err != nil {
 		return nil, err
 	}
@@ -187,8 +193,8 @@ func exec(ctx context.Context, conn sessionConn, q string, args ...any) (sql.Res
 	return result, err
 }
 
-func execStmt(ctx context.Context, conn stmtConn, q string, args ...any) (sql.Result, error) {
-	guard := newGuard("execStmt")
+func (r sqlRunner) execStmt(ctx context.Context, conn stmtConn, q string, args ...any) (sql.Result, error) {
+	guard := r.newGuard("execStmt")
 	if err := guard.start(q, args...); err != nil {
 		return nil, err
 	}
@@ -199,9 +205,9 @@ func execStmt(ctx context.Context, conn stmtConn, q string, args ...any) (sql.Re
 	return result, err
 }
 
-func query(ctx context.Context, conn sessionConn, scanner func(*sql.Rows) error,
+func (r sqlRunner) query(ctx context.Context, conn sessionConn, scanner func(*sql.Rows) error,
 	q string, args ...any) error {
-	guard := newGuard("query")
+	guard := r.newGuard("query")
 	if err := guard.start(q, args...); err != nil {
 		return err
 	}
@@ -216,9 +222,9 @@ func query(ctx context.Context, conn sessionConn, scanner func(*sql.Rows) error,
 	return scanner(rows)
 }
 
-func queryStmt(ctx context.Context, conn stmtConn, scanner func(*sql.Rows) error,
+func (r sqlRunner) queryStmt(ctx context.Context, conn stmtConn, scanner func(*sql.Rows) error,
 	q string, args ...any) error {
-	guard := newGuard("queryStmt")
+	guard := r.newGuard("queryStmt")
 	if err := guard.start(q, args...); err != nil {
 		return err
 	}
@@ -242,16 +248,19 @@ type (
 	nilGuard struct{}
 
 	realSqlGuard struct {
-		command   string
-		stmt      string
-		startTime time.Duration
+		command      string
+		stmt         string
+		deferredArgs []any
+		startTime    time.Duration
+		logStmt      bool
 	}
 )
 
-func newGuard(command string) sqlGuard {
+func (r sqlRunner) newGuard(command string) sqlGuard {
 	if logSql.True() || logSlowSql.True() {
 		return &realSqlGuard{
 			command: command,
+			logStmt: !r.disableStmtLog,
 		}
 	}
 
@@ -267,27 +276,43 @@ func (n nilGuard) finish(_ context.Context, _ error) {
 
 func (e *realSqlGuard) finish(ctx context.Context, err error) {
 	duration := timex.Since(e.startTime)
-	if duration > slowThreshold.Load() {
-		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, e.stmt)
+	slow := duration > slowThreshold.Load()
+	stmt := e.stmt
+	if len(e.deferredArgs) > 0 && (slow || err != nil) {
+		// start already validated the placeholders against the same arguments.
+		stmt, _ = format(stmt, e.deferredArgs...)
+	}
+
+	if slow {
+		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, stmt)
 		metricSlowCount.Inc(e.command)
-	} else if logSql.True() {
-		logx.WithContext(ctx).WithDuration(duration).Infof("sql %s: %s", e.command, e.stmt)
+	} else if e.shouldLogStmt() {
+		logx.WithContext(ctx).WithDuration(duration).Infof("sql %s: %s", e.command, stmt)
 	}
 
 	if err != nil {
-		logSqlError(ctx, e.stmt, err)
+		logSqlError(ctx, stmt, err)
 	}
 
 	metricReqDur.ObserveFloat(float64(duration)/float64(time.Millisecond), e.command)
 }
 
+func (e *realSqlGuard) shouldLogStmt() bool {
+	return e.logStmt && logSql.True()
+}
+
 func (e *realSqlGuard) start(q string, args ...any) error {
-	stmt, err := format(q, args...)
+	render := e.shouldLogStmt()
+	stmt, err := formatSQL(q, args, render)
 	if err != nil {
 		return err
 	}
 
-	e.stmt = stmt
+	if render {
+		e.stmt = stmt
+	} else {
+		e.stmt, e.deferredArgs = q, args
+	}
 	e.startTime = timex.Now()
 
 	return nil

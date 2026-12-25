@@ -79,15 +79,9 @@ func (mt *mockTx) Rollback() error {
 	return nil
 }
 
-func beginMock(mock *mockTx) beginnable {
-	return func(*sql.DB) (trans, error) {
-		return mock, nil
-	}
-}
-
 func TestTransactCommit(t *testing.T) {
 	mock := &mockTx{}
-	err := transactOnConn(context.Background(), nil, beginMock(mock),
+	err := runTransaction(context.Background(), mock,
 		func(context.Context, Session) error {
 			return nil
 		})
@@ -97,7 +91,7 @@ func TestTransactCommit(t *testing.T) {
 
 func TestTransactRollback(t *testing.T) {
 	mock := &mockTx{}
-	err := transactOnConn(context.Background(), nil, beginMock(mock),
+	err := runTransaction(context.Background(), mock,
 		func(context.Context, Session) error {
 			return errors.New("rollback")
 		})
@@ -120,7 +114,6 @@ func TestTxExceptions(t *testing.T) {
 			connProv: func(ctx context.Context) (*sql.DB, error) {
 				return nil, errors.New("foo")
 			},
-			beginTx: begin,
 			onError: func(ctx context.Context, err error) {},
 			brk:     breaker.NewBreaker(),
 		}

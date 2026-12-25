@@ -62,7 +62,7 @@ func TestStmt_exec(t *testing.T) {
 		test := test
 		fns := []func(args ...any) (sql.Result, error){
 			func(args ...any) (sql.Result, error) {
-				return exec(context.Background(), &mockedSessionConn{
+				return sqlRunner{}.exec(context.Background(), &mockedSessionConn{
 					lastInsertId: test.lastInsertId,
 					rowsAffected: test.rowsAffected,
 					err:          test.err,
@@ -70,7 +70,7 @@ func TestStmt_exec(t *testing.T) {
 				}, test.query, args...)
 			},
 			func(args ...any) (sql.Result, error) {
-				return execStmt(context.Background(), &mockedStmtConn{
+				return sqlRunner{}.execStmt(context.Background(), &mockedStmtConn{
 					lastInsertId: test.lastInsertId,
 					rowsAffected: test.rowsAffected,
 					err:          test.err,
@@ -143,7 +143,7 @@ func TestStmt_query(t *testing.T) {
 		test := test
 		fns := []func(args ...any) error{
 			func(args ...any) error {
-				return query(context.Background(), &mockedSessionConn{
+				return sqlRunner{}.query(context.Background(), &mockedSessionConn{
 					err:   test.err,
 					delay: test.delay,
 				}, func(rows *sql.Rows) error {
@@ -151,7 +151,7 @@ func TestStmt_query(t *testing.T) {
 				}, test.query, args...)
 			},
 			func(args ...any) error {
-				return queryStmt(context.Background(), &mockedStmtConn{
+				return sqlRunner{}.queryStmt(context.Background(), &mockedStmtConn{
 					err:   test.err,
 					delay: test.delay,
 				}, func(rows *sql.Rows) error {
@@ -219,7 +219,7 @@ func TestNilGuard(t *testing.T) {
 	}()
 
 	DisableLog()
-	guard := newGuard("any")
+	guard := sqlRunner{}.newGuard("any")
 	assert.Nil(t, guard.start("foo", "bar"))
 	guard.finish(context.Background(), nil)
 	assert.Equal(t, nilGuard{}, guard)

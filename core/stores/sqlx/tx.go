@@ -9,8 +9,6 @@ import (
 )
 
 type (
-	beginnable func(*sql.DB) (trans, error)
-
 	trans interface {
 		Session
 		Commit() error
@@ -23,6 +21,7 @@ type (
 
 	txSession struct {
 		*sql.Tx
+		runner sqlRunner
 	}
 )
 
@@ -54,7 +53,7 @@ func (t txSession) ExecCtx(ctx context.Context, q string, args ...any) (result s
 		endSpan(span, err)
 	}()
 
-	result, err = exec(ctx, t.Tx, q, args...)
+	result, err = t.runner.exec(ctx, t.Tx, q, args...)
 
 	return
 }
@@ -75,9 +74,10 @@ func (t txSession) PrepareCtx(ctx context.Context, q string) (stmtSession StmtSe
 	}
 
 	return statement{
-		query: q,
-		stmt:  stmt,
-		brk:   breaker.NopBreaker(),
+		query:  q,
+		stmt:   stmt,
+		brk:    breaker.NopBreaker(),
+		runner: t.runner,
 	}, nil
 }
 
@@ -91,7 +91,7 @@ func (t txSession) QueryRowCtx(ctx context.Context, v any, q string, args ...any
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return t.runner.query(ctx, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRow(v, rows, true)
 	}, q, args...)
 }
@@ -107,7 +107,7 @@ func (t txSession) QueryRowPartialCtx(ctx context.Context, v any, q string,
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return t.runner.query(ctx, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRow(v, rows, false)
 	}, q, args...)
 }
@@ -122,7 +122,7 @@ func (t txSession) QueryRowsCtx(ctx context.Context, v any, q string, args ...an
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return t.runner.query(ctx, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRows(v, rows, true)
 	}, q, args...)
 }
@@ -138,41 +138,27 @@ func (t txSession) QueryRowsPartialCtx(ctx context.Context, v any, q string,
 		endSpan(span, err)
 	}()
 
-	return query(ctx, t.Tx, func(rows *sql.Rows) error {
+	return t.runner.query(ctx, t.Tx, func(rows *sql.Rows) error {
 		return unmarshalRows(v, rows, false)
 	}, q, args...)
 }
 
-func begin(db *sql.DB) (trans, error) {
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, err
-	}
-
-	return txSession{
-		Tx: tx,
-	}, nil
-}
-
-func transact(ctx context.Context, db *commonSqlConn, b beginnable,
-	fn func(context.Context, Session) error) (err error) {
+func (db *commonSqlConn) transact(ctx context.Context, fn func(context.Context, Session) error) error {
 	conn, err := db.connProv(ctx)
 	if err != nil {
 		db.onError(ctx, err)
 		return err
 	}
 
-	return transactOnConn(ctx, conn, b, fn)
-}
-
-func transactOnConn(ctx context.Context, conn *sql.DB, b beginnable,
-	fn func(context.Context, Session) error) (err error) {
-	var tx trans
-	tx, err = b(conn)
+	tx, err := conn.Begin()
 	if err != nil {
-		return
+		return err
 	}
 
+	return runTransaction(ctx, txSession{Tx: tx, runner: db.runner}, fn)
+}
+
+func runTransaction(ctx context.Context, tx trans, fn func(context.Context, Session) error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			if e := tx.Rollback(); e != nil {

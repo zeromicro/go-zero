@@ -14,6 +14,8 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/dbtest"
 )
 
+var query = sqlRunner{}.query
+
 func TestUnmarshalRowBool(t *testing.T) {
 	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
 		rs := sqlmock.NewRows([]string{"value"}).FromCSVString("1")

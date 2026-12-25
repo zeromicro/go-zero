@@ -52,10 +52,10 @@ type (
 	commonSqlConn struct {
 		connProv connProvider
 		onError  func(context.Context, error)
-		beginTx  beginnable
 		brk      breaker.Breaker
 		accept   breaker.Acceptable
 		index    uint32
+		runner   sqlRunner
 	}
 
 	connProvider func(ctx context.Context) (*sql.DB, error)
@@ -88,8 +88,7 @@ func NewConn(c SqlConf, opts ...SqlOption) (SqlConn, error) {
 		onError: func(ctx context.Context, err error) {
 			logInstanceError(ctx, c.DataSource, err)
 		},
-		beginTx: begin,
-		brk:     breaker.NewBreaker(),
+		brk: breaker.NewBreaker(),
 	}
 	for _, opt := range opts {
 		opt(conn)
@@ -108,8 +107,7 @@ func NewSqlConn(driverName, datasource string, opts ...SqlOption) SqlConn {
 		onError: func(ctx context.Context, err error) {
 			logInstanceError(ctx, datasource, err)
 		},
-		beginTx: begin,
-		brk:     breaker.NewBreaker(),
+		brk: breaker.NewBreaker(),
 	}
 	for _, opt := range opts {
 		opt(conn)
@@ -128,8 +126,7 @@ func NewSqlConnFromDB(db *sql.DB, opts ...SqlOption) SqlConn {
 		onError: func(ctx context.Context, err error) {
 			logx.WithContext(ctx).Errorf("Error on getting sql instance: %v", err)
 		},
-		beginTx: begin,
-		brk:     breaker.NewBreaker(),
+		brk: breaker.NewBreaker(),
 	}
 	for _, opt := range opts {
 		opt(conn)
@@ -164,7 +161,7 @@ func (db *commonSqlConn) ExecCtx(ctx context.Context, q string, args ...any) (
 			return err
 		}
 
-		result, err = exec(ctx, conn, q, args...)
+		result, err = db.runner.exec(ctx, conn, q, args...)
 		return err
 	}, db.acceptable)
 	if errors.Is(err, breaker.ErrServiceUnavailable) {
@@ -202,6 +199,7 @@ func (db *commonSqlConn) PrepareCtx(ctx context.Context, query string) (stmt Stm
 			stmt:   st,
 			brk:    db.brk,
 			accept: db.acceptable,
+			runner: db.runner,
 		}
 		return nil
 	}, db.acceptable)
@@ -293,7 +291,7 @@ func (db *commonSqlConn) TransactCtx(ctx context.Context, fn func(context.Contex
 	}()
 
 	err = db.brk.DoWithAcceptableCtx(ctx, func() error {
-		return transact(ctx, db, db.beginTx, fn)
+		return db.transact(ctx, fn)
 	}, db.acceptable)
 	if errors.Is(err, breaker.ErrServiceUnavailable) {
 		metricReqErr.Inc("Transact", "breaker")
@@ -329,7 +327,7 @@ func (db *commonSqlConn) queryRows(ctx context.Context, scanner func(*sql.Rows) 
 			return err
 		}
 
-		return query(ctx, conn, func(rows *sql.Rows) error {
+		return db.runner.query(ctx, conn, func(rows *sql.Rows) error {
 			e := scanner(rows)
 			if isScanFailed(e) {
 				scanFailed = true
@@ -390,5 +388,13 @@ func WithAcceptable(acceptable func(err error) bool) SqlOption {
 				return pre(err) || acceptable(err)
 			}
 		}
+	}
+}
+
+// WithoutStmtLog disables info logging of SQL statements for this connection,
+// including its transactions and prepared statements. Slow and error logs are unchanged.
+func WithoutStmtLog() SqlOption {
+	return func(conn *commonSqlConn) {
+		conn.runner.disableStmtLog = true
 	}
 }

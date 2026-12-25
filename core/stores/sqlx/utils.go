@@ -51,7 +51,12 @@ func escape(input string) string {
 	return b.String()
 }
 
-func format(query string, args ...any) (val string, err error) {
+func format(query string, args ...any) (string, error) {
+	return formatSQL(query, args, true)
+}
+
+// When render is false, validate placeholders without building the log message.
+func formatSQL(query string, args []any, render bool) (val string, err error) {
 	defer func() {
 		if err != nil {
 			err = newAcceptableError(err)
@@ -64,6 +69,12 @@ func format(query string, args ...any) (val string, err error) {
 	}
 
 	var b strings.Builder
+	writeByte := func(ch byte) {
+		if render {
+			b.WriteByte(ch)
+		}
+	}
+
 	var argIndex int
 	bytes := len(query)
 
@@ -76,7 +87,9 @@ func format(query string, args ...any) (val string, err error) {
 					argIndex+1, numArgs)
 			}
 
-			writeValue(&b, args[argIndex])
+			if render {
+				writeValue(&b, args[argIndex])
+			}
 			argIndex++
 		case ':', '$':
 			var j int
@@ -103,15 +116,17 @@ func format(query string, args ...any) (val string, err error) {
 					return "", fmt.Errorf("wrong index %d in sql", index)
 				}
 
-				writeValue(&b, args[index])
+				if render {
+					writeValue(&b, args[index])
+				}
 				i = j - 1
 			}
 		case '\'', '"', '`':
-			b.WriteByte(ch)
+			writeByte(ch)
 
 			for j := i + 1; j < bytes; j++ {
 				cur := query[j]
-				b.WriteByte(cur)
+				writeByte(cur)
 
 				if cur == '\\' {
 					j++
@@ -119,14 +134,14 @@ func format(query string, args ...any) (val string, err error) {
 						return "", errUnbalancedEscape
 					}
 
-					b.WriteByte(query[j])
+					writeByte(query[j])
 				} else if cur == ch {
 					i = j
 					break
 				}
 			}
 		default:
-			b.WriteByte(ch)
+			writeByte(ch)
 		}
 	}
 
