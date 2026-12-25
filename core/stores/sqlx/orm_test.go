@@ -10,6 +10,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/stores/dbtest"
 )
 
@@ -447,6 +448,50 @@ func TestUnmarshalRowStructWithTagsWrongColumns(t *testing.T) {
 		assert.NotNil(t, query(context.Background(), db, func(rows *sql.Rows) error {
 			return unmarshalRow(value, rows, true)
 		}, "select name, age from users where user=?", "anyone"))
+	})
+}
+
+func TestUnmarshalRowPositionalNestedPointers(t *testing.T) {
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		rs := sqlmock.NewRows([]string{"id", "name"}).AddRow(nil, "alice")
+		mock.ExpectQuery("select").WillReturnRows(rs)
+		var row struct {
+			ID   **int64
+			Name ***string
+		}
+		err := query(context.Background(), db, func(rows *sql.Rows) error {
+			return unmarshalRow(&row, rows, true)
+		}, "select")
+		require.NoError(t, err)
+		// Positional scans target the pointee, so NULL clears the inner pointer.
+		require.NotNil(t, row.ID)
+		require.Nil(t, *row.ID)
+		require.NotNil(t, row.Name)
+		require.NotNil(t, *row.Name)
+		require.NotNil(t, **row.Name)
+		require.Equal(t, "alice", ***row.Name)
+	})
+}
+
+func TestUnmarshalRowsTaggedDoublePointer(t *testing.T) {
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		rs := sqlmock.NewRows([]string{"id"}).AddRow(1).AddRow(nil).AddRow(2)
+		mock.ExpectQuery("select").WillReturnRows(rs)
+		var result []struct {
+			ID **int64 `db:"id"`
+		}
+		err := query(context.Background(), db, func(rows *sql.Rows) error {
+			return unmarshalRows(&result, rows, true)
+		}, "select")
+		require.NoError(t, err)
+		require.Len(t, result, 3)
+		require.NotNil(t, result[0].ID)
+		require.NotNil(t, *result[0].ID)
+		require.EqualValues(t, 1, **result[0].ID)
+		require.Nil(t, result[1].ID)
+		require.NotNil(t, result[2].ID)
+		require.NotNil(t, *result[2].ID)
+		require.EqualValues(t, 2, **result[2].ID)
 	})
 }
 

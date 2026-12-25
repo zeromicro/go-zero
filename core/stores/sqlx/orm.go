@@ -77,8 +77,7 @@ func getValueInterface(value reflect.Value) (any, error) {
 	}
 
 	if value.Kind() == reflect.Pointer && value.IsNil() {
-		baseValueType := mapping.Deref(value.Type())
-		value.Set(reflect.New(baseValueType))
+		value.Set(reflect.New(value.Type().Elem()))
 	}
 
 	return value.Addr().Interface(), nil
@@ -405,8 +404,7 @@ func unwrapFields(v reflect.Value) []reflect.Value {
 		}
 
 		if child.Kind() == reflect.Ptr && child.IsNil() {
-			baseValueType := mapping.Deref(child.Type())
-			child.Set(reflect.New(baseValueType))
+			child.Set(reflect.New(child.Type().Elem()))
 		}
 
 		child = reflect.Indirect(child)
