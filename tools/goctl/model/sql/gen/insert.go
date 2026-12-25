@@ -50,6 +50,9 @@ func genInsert(table Table, withCache, postgreSql bool) (string, string, error) 
 		expressionValues = append(expressionValues, "data."+camel)
 	}
 
+	// PostgreSQL doesn't accept an empty column list, use `default values` instead.
+	defaultValues := postgreSql && len(expressions) == 0
+
 	camel := table.Name.ToCamel()
 	text, err := pathx.LoadTemplate(category, insertTemplateFile, template.Insert)
 	if err != nil {
@@ -62,6 +65,7 @@ func genInsert(table Table, withCache, postgreSql bool) (string, string, error) 
 			"withCache":             withCache,
 			"upperStartCamelObject": camel,
 			"lowerStartCamelObject": stringx.From(camel).Untitle(),
+			"defaultValues":         defaultValues,
 			"expression":            strings.Join(expressions, ", "),
 			"expressionValues":      strings.Join(expressionValues, ", "),
 			"keys":                  strings.Join(keys, "\n"),
