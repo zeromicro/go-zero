@@ -107,7 +107,11 @@
       "remote": "{{.global.remote}}",
       "branch": "{{.global.branch}}",
       "version": "The goctl builder golang image version",
-      "tz": "The timezone of the container"
+      "tz": "The timezone of the container",
+      "buildkit": "Generate a Dockerfile that requires BuildKit for native cross-compilation and build caches",
+      "cache": "Use BuildKit cache mounts for the Go module and build caches (requires --buildkit)",
+      "cache-mod": "The Go module cache directory to mount, default /go/pkg/mod",
+      "cache-build": "The Go build cache directory to mount, default /root/.cache/go-build"
     },
     "kube": {
       "short": "Generate kubernetes files",
