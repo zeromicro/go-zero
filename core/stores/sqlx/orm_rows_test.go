@@ -21,7 +21,7 @@ func TestUnmarshalRowsColumnBindings(t *testing.T) {
 		read := func(rs *sqlmock.Rows, strict bool) ([]*row, error) {
 			mock.ExpectQuery("select").WillReturnRows(rs)
 			var result []*row
-			err := query(context.Background(), db, func(rows *sql.Rows) error {
+			err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 				return unmarshalRows(&result, rows, strict)
 			}, "select")
 			return result, err
@@ -66,7 +66,7 @@ func TestUnmarshalRowsPositionalPointers(t *testing.T) {
 			ID   *int64
 			Name string
 		}
-		err := query(context.Background(), db, func(rows *sql.Rows) error {
+		err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 			return unmarshalRows(&result, rows, true)
 		}, "select")
 		// Unlike tagged pointer fields, positional pointers scan into the pointee.
@@ -82,7 +82,7 @@ func TestUnmarshalRowDoublePointerFallback(t *testing.T) {
 		scan := func(dst any, value driver.Value) {
 			t.Helper()
 			mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(value))
-			err := query(context.Background(), db, func(rows *sql.Rows) error {
+			err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 				return unmarshalRow(dst, rows, true)
 			}, "select")
 			require.NoError(t, err)
@@ -139,7 +139,7 @@ func TestUnmarshalRowsEmbeddedPointers(t *testing.T) {
 			dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
 				mock.ExpectQuery("select").WillReturnRows(tc.rows)
 				var got []row
-				err := query(context.Background(), db, func(rows *sql.Rows) error {
+				err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 					return unmarshalRows(&got, rows, tc.name == "full")
 				}, "select")
 				require.NoError(t, err)
@@ -168,7 +168,7 @@ func TestUnmarshalRowExistingEmbeddedPointer(t *testing.T) {
 		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
 		info := &Info{ID: 7}
 		got := row{Info: info}
-		err := query(context.Background(), db, func(rows *sql.Rows) error {
+		err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 			return unmarshalRow(&got, rows, false)
 		}, "select")
 		require.NoError(t, err)

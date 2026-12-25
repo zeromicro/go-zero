@@ -246,6 +246,7 @@ type (
 		disableStmtLog bool
 		command        string
 		stmt           string
+		args           []any
 		startTime      time.Duration
 	}
 )
@@ -270,7 +271,13 @@ func (n nilGuard) finish(_ context.Context, _ error) {
 
 func (e *realSqlGuard) finish(ctx context.Context, err error) {
 	duration := timex.Since(e.startTime)
-	if duration > slowThreshold.Load() {
+	slow := duration > slowThreshold.Load()
+	if len(e.args) > 0 && (slow || err != nil) {
+		// start already validated the placeholders against the same arguments.
+		e.stmt, _ = format(e.stmt, e.args...)
+	}
+
+	if slow {
 		logx.WithContext(ctx).WithDuration(duration).Slowf("[SQL] %s: slowcall - %s", e.command, e.stmt)
 		metricSlowCount.Inc(e.command)
 	} else if !e.disableStmtLog && logSql.True() {
@@ -285,12 +292,16 @@ func (e *realSqlGuard) finish(ctx context.Context, err error) {
 }
 
 func (e *realSqlGuard) start(q string, args ...any) error {
-	stmt, err := format(q, args...)
+	stmt, err := formatSQL(q, args, !e.disableStmtLog)
 	if err != nil {
 		return err
 	}
 
-	e.stmt = stmt
+	if e.disableStmtLog {
+		e.stmt, e.args = q, args
+	} else {
+		e.stmt = stmt
+	}
 	e.startTime = timex.Now()
 
 	return nil

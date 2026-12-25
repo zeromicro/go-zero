@@ -3,6 +3,7 @@ package sqlx
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"io"
 	"testing"
@@ -545,6 +546,17 @@ func buildConn() (mock sqlmock.Sqlmock, err error) {
 	return
 }
 
+type countedArg struct{ calls int }
+
+func (a *countedArg) Value() (driver.Value, error) {
+	return int64(42), nil
+}
+
+func (a *countedArg) String() string {
+	a.calls++
+	return "42"
+}
+
 func TestWithoutStmtLog(t *testing.T) {
 	logx.SetLevel(logx.InfoLevel)
 	t.Cleanup(logx.Disable)
@@ -583,6 +595,15 @@ func TestWithoutStmtLog(t *testing.T) {
 			}
 		}
 
+		var arg countedArg
+		mock.ExpectExec("UPDATE users").WillReturnResult(sqlmock.NewResult(0, 1))
+		_, err := quiet.Exec("UPDATE users SET active = ?", &arg)
+		assert.NoError(t, err)
+		assert.Zero(t, arg.calls)
+
+		_, err = quiet.Exec("UPDATE users SET active = ? WHERE id = ?", 1)
+		assert.ErrorContains(t, err, "only 1 arguments provided")
+
 		run(quiet)
 		mock.ExpectBegin()
 		assert.NoError(t, quiet.Transact(func(s Session) error {
@@ -601,13 +622,20 @@ func TestWithoutStmtLog(t *testing.T) {
 		logs.Reset()
 		SetSlowThreshold(-time.Second)
 		mock.ExpectExec("UPDATE users").WillReturnError(errMockedPlaceholder)
-		_, err := quiet.Exec("UPDATE users SET active = 0")
+		_, err = quiet.Exec("UPDATE users SET active = ?", &arg)
 		assert.ErrorIs(t, err, errMockedPlaceholder)
-		assert.Contains(t, logs.String(), "slowcall")
+		assert.Equal(t, 1, arg.calls)
+		assert.Contains(t, logs.String(), "slowcall - UPDATE users SET active = 42")
 		assert.Contains(t, logs.String(), errMockedPlaceholder.Error())
 
 		logs.Reset()
 		SetSlowThreshold(time.Hour)
+		mock.ExpectExec("UPDATE users").WillReturnError(errMockedPlaceholder)
+		_, err = quiet.Exec("UPDATE users SET active = ?", 0)
+		assert.ErrorIs(t, err, errMockedPlaceholder)
+		assert.Contains(t, logs.String(), "stmt: UPDATE users SET active = 0")
+
+		logs.Reset()
 		DisableStmtLog()
 		defer logSql.Set(true)
 		run(normal)

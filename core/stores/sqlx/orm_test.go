@@ -459,7 +459,7 @@ func TestUnmarshalRowPositionalNestedPointers(t *testing.T) {
 			ID   **int64
 			Name ***string
 		}
-		err := query(context.Background(), db, func(rows *sql.Rows) error {
+		err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 			return unmarshalRow(&row, rows, true)
 		}, "select")
 		require.NoError(t, err)
@@ -480,7 +480,7 @@ func TestUnmarshalRowsTaggedDoublePointer(t *testing.T) {
 		var result []struct {
 			ID **int64 `db:"id"`
 		}
-		err := query(context.Background(), db, func(rows *sql.Rows) error {
+		err := query(context.Background(), false, db, func(rows *sql.Rows) error {
 			return unmarshalRows(&result, rows, true)
 		}, "select")
 		require.NoError(t, err)
