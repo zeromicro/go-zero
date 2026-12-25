@@ -1617,6 +1617,36 @@ post /f ()
 	})
 }
 
+func TestFormat_RouteComments(t *testing.T) {
+	for _, tc := range []struct{ input, expected string }{
+		{"post /foo (Foo\n// note\n) returns () // tail", "post /foo (Foo\n// note\n) // tail"},
+		{"post /foo (Foo\n// note\n) returns ()", "post /foo (Foo\n// note\n)"},
+		{"post /foo returns /* note */ ()", "post /foo returns /* note */ ()"},
+		{"post /foo (// note\n) returns () // tail", "post /foo ( // note\n) // tail"},
+		{"post /foo (/* TODO */)", "post /foo ( /* TODO */)"},
+		{"post /foo returns (/* TODO */)", "post /foo returns ( /* TODO */)"},
+		{"post /foo (\n// TODO\n) returns (Foo)", "post /foo (\n// TODO\n) returns (Foo)"},
+		{"post /foo () /* request */ returns (Foo)", "post /foo /* request */ returns (Foo)"},
+		{"post /foo () // request\nreturns (Foo)", "post /foo // request\nreturns (Foo)"},
+		{"post /foo () /* request */ returns () // tail", "post /foo /* request */ // tail"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			source := "service foo {\n@handler foo\n" + tc.input + "\n}"
+			expected := "service foo {\n\t@handler foo\n\t" + tc.expected + "\n}\n\n"
+			for range 2 {
+				var buf bytes.Buffer
+				if err := Source([]byte(source), &buf); err != nil {
+					t.Fatal(err)
+				}
+				source = buf.String()
+				if !assert.Equal(t, expected, source) {
+					break
+				}
+			}
+		})
+	}
+}
+
 func TestFormat_error(t *testing.T) {
 	err := Source([]byte("aaa"), os.Stdout)
 	assertx.Error(t, err)
