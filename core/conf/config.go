@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/jsonx"
@@ -49,7 +50,8 @@ func Load(file string, v any, opts ...Option) error {
 		return err
 	}
 
-	loader, ok := loaders[strings.ToLower(path.Ext(file))]
+	extension := strings.ToLower(path.Ext(file))
+	loader, ok := loaders[extension]
 	if !ok {
 		return fmt.Errorf("unrecognized file type: %s", file)
 	}
@@ -60,9 +62,12 @@ func Load(file string, v any, opts ...Option) error {
 	}
 
 	if opt.env {
-		return loader([]byte(os.ExpandEnv(string(content))), v)
+		expanded, expandErr := expandConfigEnv(string(content), extension)
+		if expandErr != nil {
+			return expandErr
+		}
+		content = []byte(expanded)
 	}
-
 	return loader(content, v)
 }
 
@@ -84,7 +89,11 @@ func LoadFromJsonBytes(content []byte, v any) error {
 		return err
 	}
 
-	lowerCaseKeyMap := toLowerCaseKeyMap(m, info)
+	addDottedFieldPaths(info)
+	lowerCaseKeyMap, err := toLowerCaseKeyMap(m, info)
+	if err != nil {
+		return err
+	}
 
 	if err = mapping.UnmarshalJsonMap(lowerCaseKeyMap, v,
 		mapping.WithCanonicalKeyFunc(toLowerCase)); err != nil {
@@ -182,10 +191,7 @@ func buildAnonymousFieldInfo(info *fieldInfo, lowerCaseName string, ft reflect.T
 			return newConflictKeyError(fullName)
 		}
 
-		info.children[lowerCaseName] = &fieldInfo{
-			children: make(map[string]*fieldInfo),
-			mapField: elemField,
-		}
+		info.children[lowerCaseName] = &fieldInfo{mapField: elemField}
 	default:
 		if _, ok := info.children[lowerCaseName]; ok {
 			return newConflictKeyError(fullName)
@@ -205,8 +211,15 @@ func buildFieldsInfo(tp reflect.Type, fullName string) (*fieldInfo, error) {
 	switch tp.Kind() {
 	case reflect.Struct:
 		return buildStructFieldsInfo(tp, fullName)
-	case reflect.Array, reflect.Slice, reflect.Map:
-		return buildFieldsInfo(mapping.Deref(tp.Elem()), fullName)
+	case reflect.Array, reflect.Slice:
+		return buildFieldsInfo(tp.Elem(), fullName)
+	case reflect.Map:
+		elemInfo, err := buildFieldsInfo(tp.Elem(), fullName)
+		if err != nil {
+			return nil, err
+		}
+
+		return &fieldInfo{mapField: elemInfo}, nil
 	case reflect.Chan, reflect.Func:
 		return nil, fmt.Errorf("unsupported type: %s, fullName: %s", tp.Kind(), fullName)
 	default:
@@ -217,35 +230,9 @@ func buildFieldsInfo(tp reflect.Type, fullName string) (*fieldInfo, error) {
 }
 
 func buildNamedFieldInfo(info *fieldInfo, lowerCaseName string, ft reflect.Type, fullName string) error {
-	var finfo *fieldInfo
-	var err error
-
-	switch ft.Kind() {
-	case reflect.Struct:
-		finfo, err = buildFieldsInfo(ft, fullName)
-		if err != nil {
-			return err
-		}
-	case reflect.Array, reflect.Slice:
-		finfo, err = buildFieldsInfo(ft.Elem(), fullName)
-		if err != nil {
-			return err
-		}
-	case reflect.Map:
-		elemInfo, err := buildFieldsInfo(mapping.Deref(ft.Elem()), fullName)
-		if err != nil {
-			return err
-		}
-
-		finfo = &fieldInfo{
-			children: make(map[string]*fieldInfo),
-			mapField: elemInfo,
-		}
-	default:
-		finfo, err = buildFieldsInfo(ft, fullName)
-		if err != nil {
-			return err
-		}
+	finfo, err := buildFieldsInfo(ft, fullName)
+	if err != nil {
+		return err
 	}
 
 	return addOrMergeFields(info, lowerCaseName, finfo, fullName)
@@ -263,6 +250,10 @@ func buildStructFieldsInfo(tp reflect.Type, fullName string) (*fieldInfo, error)
 		}
 
 		name := getTagName(field)
+		if name == "-" {
+			continue
+		}
+
 		lowerCaseName := toLowerCase(name)
 		ft := mapping.Deref(field.Type)
 		// flatten anonymous fields
@@ -314,48 +305,122 @@ func mergeFields(prev *fieldInfo, children map[string]*fieldInfo, fullName strin
 	return nil
 }
 
+// addDottedFieldPaths mirrors mapping's dotted lookup in the normalization
+// tree. Do this after building the tree so synthetic paths cannot change the
+// conflict checks for actual struct fields.
+func addDottedFieldPaths(info *fieldInfo) {
+	if info.mapField != nil {
+		addDottedFieldPaths(info.mapField)
+	}
+
+	var dotted []string
+	for name, child := range info.children {
+		addDottedFieldPaths(child)
+		if strings.ContainsRune(name, '.') {
+			dotted = append(dotted, name)
+		}
+	}
+
+	slices.Sort(dotted)
+	for _, name := range dotted {
+		keys := strings.FieldsFunc(name, func(r rune) bool { return r == '.' })
+		child := info.children[name]
+		delete(info.children, name)
+		addFieldPath(info, keys, child)
+	}
+}
+
+func addFieldPath(info *fieldInfo, keys []string, child *fieldInfo) {
+	if len(keys) == 0 || info.mapField != nil {
+		return
+	}
+
+	key := keys[0]
+	next := info.children[key]
+	if len(keys) == 1 {
+		if next == nil {
+			info.children[key] = child
+		} else {
+			mergeFieldPath(next, child)
+		}
+		return
+	}
+
+	if next == nil {
+		next = &fieldInfo{children: make(map[string]*fieldInfo)}
+		info.children[key] = next
+	}
+	addFieldPath(next, keys[1:], child)
+}
+
+func mergeFieldPath(dst, src *fieldInfo) {
+	if dst.mapField != nil || src.mapField != nil {
+		if dst.mapField != nil && src.mapField != nil {
+			mergeFieldPath(dst.mapField, src.mapField)
+		}
+		return
+	}
+
+	for key, child := range src.children {
+		if next := dst.children[key]; next != nil {
+			mergeFieldPath(next, child)
+		} else {
+			dst.children[key] = child
+		}
+	}
+}
+
 func toLowerCase(s string) string {
 	return strings.ToLower(s)
 }
 
-func toLowerCaseInterface(v any, info *fieldInfo) any {
+func toLowerCaseInterface(v any, info *fieldInfo) (any, error) {
 	switch vv := v.(type) {
 	case map[string]any:
 		return toLowerCaseKeyMap(vv, info)
 	case []any:
-		arr := make([]any, 0, len(vv))
-		for _, vvv := range vv {
-			arr = append(arr, toLowerCaseInterface(vvv, info))
+		arr := make([]any, len(vv))
+		for i, elem := range vv {
+			value, err := toLowerCaseInterface(elem, info)
+			if err != nil {
+				return nil, fmt.Errorf("element %d: %w", i, err)
+			}
+			arr[i] = value
 		}
-		return arr
+		return arr, nil
 	default:
-		return v
+		return v, nil
 	}
 }
 
-func toLowerCaseKeyMap(m map[string]any, info *fieldInfo) map[string]any {
-	res := make(map[string]any)
+func toLowerCaseKeyMap(m map[string]any, info *fieldInfo) (map[string]any, error) {
+	res := make(map[string]any, len(m))
+	seen := make(map[string]string)
 
 	for k, v := range m {
-		ti, ok := info.children[k]
-		if ok {
-			res[k] = toLowerCaseInterface(v, ti)
-			continue
+		key := k
+		child := info.mapField
+		if lower := toLowerCase(k); info.children[lower] != nil {
+			if previous, ok := seen[lower]; ok {
+				first, second := min(previous, k), max(previous, k)
+				return nil, fmt.Errorf("ambiguous config keys %q and %q both map to field %q",
+					first, second, lower)
+			}
+			seen[lower] = k
+			key, child = lower, info.children[lower]
 		}
 
-		lk := toLowerCase(k)
-		if ti, ok = info.children[lk]; ok {
-			res[lk] = toLowerCaseInterface(v, ti)
-		} else if info.mapField != nil {
-			res[k] = toLowerCaseInterface(v, info.mapField)
-		} else if vv, ok := v.(map[string]any); ok {
-			res[k] = toLowerCaseKeyMap(vv, info)
-		} else {
-			res[k] = v
+		if child != nil {
+			normalized, err := toLowerCaseInterface(v, child)
+			if err != nil {
+				return nil, fmt.Errorf("config key %q: %w", k, err)
+			}
+			v = normalized
 		}
+		res[key] = v
 	}
 
-	return res
+	return res, nil
 }
 
 type conflictKeyError struct {

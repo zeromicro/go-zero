@@ -56,3 +56,12 @@ var config RestfulConf
 conf.MustLoad(configFile, &config, conf.UseEnv())
 ```
 
+With `conf.UseEnv()`, `$NAME` and `${NAME}` expand before parsing. References in
+comments are left untouched. Loading fails if an expanded variable is unset.
+Use `$$` to include a literal dollar. For
+field-level environment overrides, use the `env=NAME` tag without
+`conf.UseEnv()` so that literal values elsewhere in the file are preserved.
+
+Struct field names are matched case-insensitively. A config containing both
+`Auth` and `auth` for the same field is rejected. Keys in map fields retain
+their original case.
