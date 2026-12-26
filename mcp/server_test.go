@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -12,6 +11,7 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/conf"
 )
 
@@ -219,18 +219,21 @@ func TestServerStartActual(t *testing.T) {
 }
 
 func TestServerStartStreamable(t *testing.T) {
-	// Test with Streamable transport
 	c := McpConf{}
 	c.Host = "127.0.0.1"
-	c.Port = 19081
+	c.Port = getFreePort(t)
 	c.Mcp.Name = "streamable-start-test"
 	c.Mcp.UseStreamable = true
-	c.Mcp.SseEndpoint = "/sse"
 	c.Mcp.MessageEndpoint = "/message"
-	c.Mcp.SseTimeout = 1 * time.Second
-	c.Mcp.MessageTimeout = 1 * time.Second
+	c.Mcp.MessageTimeout = 2 * time.Second
+	c.Mcp.SseTimeout = 2 * time.Second
 
 	server := NewMcpServer(c)
+	AddTool(server, &Tool{Name: "session_id"}, func(_ context.Context, req *CallToolRequest, _ struct{}) (*CallToolResult, any, error) {
+		return &CallToolResult{
+			Content: []Content{&TextContent{Text: "session ID: " + req.Session.ID()}},
+		}, nil, nil
+	})
 
 	go server.Start()
 	t.Cleanup(server.Stop)
@@ -246,6 +249,34 @@ func TestServerStartStreamable(t *testing.T) {
 	defer resp.Body.Close()
 	assert.NotEqual(t, http.StatusNotFound, resp.StatusCode)
 	assert.Less(t, resp.StatusCode, http.StatusInternalServerError)
+
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", c.Port, c.Mcp.MessageEndpoint)
+	waitForServerReady(t, endpoint, 2*time.Second)
+
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		t.Run(version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+
+			client := sdkmcp.NewClient(&sdkmcp.Implementation{
+				Name:    "streamable-test-client",
+				Version: "1.0.0",
+			}, nil)
+			session, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
+				Endpoint: endpoint,
+			}, &sdkmcp.ClientSessionOptions{ProtocolVersion: version})
+			require.NoError(t, err)
+			defer session.Close()
+
+			require.Equal(t, version, session.InitializeResult().ProtocolVersion)
+			require.Empty(t, session.ID())
+
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "session_id"})
+			require.NoError(t, err)
+			require.False(t, result.IsError)
+			require.Equal(t, []Content{&TextContent{Text: "session ID: "}}, result.Content)
+		})
+	}
 }
 
 func TestSSEHandlerCallback(t *testing.T) {
