@@ -122,7 +122,8 @@ func (r *DailyRotateRule) OutdatedFiles() []string {
 	if r.gzip {
 		buf.WriteString(gzipExt)
 	}
-	boundaryFile := buf.String()
+	// filepath.Glob returns cleaned paths, so the boundary must be cleaned too.
+	boundaryFile := filepath.Clean(buf.String())
 
 	var outdates []string
 	for _, file := range files {
