@@ -379,6 +379,31 @@ func TestUnmarshalDurationCollectionsFromString(t *testing.T) {
 	assert.Nil(t, in.Map)
 }
 
+func TestUnmarshalDurationWithStringValues(t *testing.T) {
+	var in struct {
+		Duration time.Duration  `key:"duration"`
+		Ptr      *time.Duration `key:"ptr"`
+		Nanos    time.Duration  `key:"nanos"`
+	}
+	m := map[string]any{
+		"duration": "1m30s",
+		"ptr":      "250ms",
+		"nanos":    "60",
+	}
+	unmarshaler := NewUnmarshaler(defaultKeyName, WithStringValues())
+	if assert.NoError(t, unmarshaler.Unmarshal(m, &in)) {
+		assert.Equal(t, 90*time.Second, in.Duration)
+		if assert.NotNil(t, in.Ptr) {
+			assert.Equal(t, 250*time.Millisecond, *in.Ptr)
+		}
+		// a value without a unit is still nanoseconds
+		assert.Equal(t, time.Duration(60), in.Nanos)
+	}
+
+	m["duration"] = "soon"
+	assert.Error(t, unmarshaler.Unmarshal(m, &in))
+}
+
 func TestUnmarshalDurationPtrDefault(t *testing.T) {
 	type inner struct {
 		Int      int            `key:"int"`
