@@ -26,8 +26,7 @@ func NewLessExecutor(threshold time.Duration) *LessExecutor {
 func (le *LessExecutor) DoOrDiscard(execute func()) bool {
 	now := timex.Now()
 	lastTime := le.lastTime.Load()
-	if lastTime == 0 || lastTime+le.threshold < now {
-		le.lastTime.Set(now)
+	if (lastTime == 0 || lastTime+le.threshold < now) && le.lastTime.CompareAndSwap(lastTime, now) {
 		execute()
 		return true
 	}
