@@ -404,6 +404,29 @@ func TestUnmarshalDurationWithStringValues(t *testing.T) {
 	assert.Error(t, unmarshaler.Unmarshal(m, &in))
 }
 
+func TestUnmarshalDurationStringRange(t *testing.T) {
+	var in struct {
+		Duration time.Duration `key:"duration,range=[1:1000000000]"`
+	}
+	u := NewUnmarshaler(defaultKeyName, WithStringValues())
+	for _, input := range []string{"0", "2s", "2000000000"} {
+		err := u.Unmarshal(map[string]any{"duration": input}, &in)
+		assert.ErrorIs(t, err, errNumberRange, input)
+		assert.Zero(t, in.Duration, input)
+	}
+
+	assert.NoError(t, u.Unmarshal(map[string]any{"duration": "1s"}, &in))
+	assert.Equal(t, time.Second, in.Duration)
+}
+
+func TestUnmarshalDurationStringFromJsonNumber(t *testing.T) {
+	var in struct {
+		Duration time.Duration `json:"duration,string"`
+	}
+	assert.NoError(t, UnmarshalJsonBytes([]byte(`{"duration":60}`), &in))
+	assert.Equal(t, 60*time.Nanosecond, in.Duration)
+}
+
 func TestUnmarshalDurationPtrDefault(t *testing.T) {
 	type inner struct {
 		Int      int            `key:"int"`

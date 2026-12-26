@@ -958,18 +958,6 @@ func (u *Unmarshaler) processNamedFieldWithValueFromString(fieldType reflect.Typ
 		}
 	}
 
-	// time.Duration is an int64, so fillPrimitive rejects "1m30s". A value
-	// without a unit, such as "60", still goes to fillPrimitive as nanoseconds.
-	if Deref(fieldType) == durationType {
-		if d, err := time.ParseDuration(mapValue.(string)); err == nil {
-			if !value.CanSet() {
-				return errValueNotSettable
-			}
-			SetValue(fieldType, value, reflect.ValueOf(d))
-			return nil
-		}
-	}
-
 	return fillPrimitive(fieldType, value, mapValue, opts, fullName)
 }
 
@@ -1172,6 +1160,18 @@ func fillPrimitive(fieldType reflect.Type, value reflect.Value, mapValue any,
 	}
 
 	baseType := Deref(fieldType)
+	if str, ok := mapValue.(string); ok && baseType == durationType {
+		// Unitless numbers fall through to integer parsing as nanoseconds.
+		if d, err := time.ParseDuration(str); err == nil {
+			if err := validateValueRange(int64(d), opts); err != nil {
+				return err
+			}
+
+			SetValue(fieldType, value, reflect.ValueOf(d))
+			return nil
+		}
+	}
+
 	if fieldType.Kind() == reflect.Ptr {
 		target := reflect.New(baseType).Elem()
 		switch mapValue.(type) {
