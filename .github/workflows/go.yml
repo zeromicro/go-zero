@@ -106,6 +106,7 @@ jobs:
           cache: true
 
       - name: Test
+        shell: bash
         run: |
           go mod verify
           go mod download
