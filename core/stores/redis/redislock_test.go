@@ -89,6 +89,35 @@ func TestRedisLock_Lease(t *testing.T) {
 	}
 }
 
+func TestRedisLock_Renew(t *testing.T) {
+	s := miniredis.RunT(t)
+	client := MustNewRedis(RedisConf{Host: s.Addr(), Type: NodeType})
+	first := NewRedisLock(client, "lock")
+	other := NewRedisLock(client, "lock")
+
+	ok, err := first.Acquire()
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// Re-acquiring with the same instance within the lease renews it,
+	// so the renewed lease expires at 300ms + 500ms = 800ms.
+	s.FastForward(300 * time.Millisecond)
+	ok, err = first.Acquire()
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// Past the original 500ms expiry but within the renewed lease.
+	s.FastForward(400 * time.Millisecond)
+	ok, err = other.Acquire()
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	s.FastForward(150 * time.Millisecond)
+	ok, err = other.Acquire()
+	require.NoError(t, err)
+	require.True(t, ok)
+}
+
 func TestRedisLock_Expired(t *testing.T) {
 	runOnRedis(t, func(client *Redis) {
 		key := stringx.Rand()
