@@ -29,8 +29,7 @@ func (le *limitedExecutor) logOrDiscard(execute func()) {
 
 	now := timex.Now()
 	lastTime := le.lastTime.Load()
-	if (lastTime != 0 && now-lastTime <= le.threshold) ||
-		!le.lastTime.CompareAndSwap(lastTime, now) {
+	if (lastTime != 0 && now-lastTime <= le.threshold) || !le.lastTime.CompareAndSwap(lastTime, now) {
 		atomic.AddUint32(&le.discarded, 1)
 		return
 	}
