@@ -40,7 +40,7 @@ var (
 	errNilSliceElement  = errors.New("null element for slice")
 	optionsCache        = make(map[string]optionsCacheValue)
 	cacheLock           sync.RWMutex
-	structRequiredCache = make(map[reflect.Type]requiredCacheValue)
+	structRequiredCache = make(map[requiredCacheKey]requiredCacheValue)
 	structCacheLock     sync.RWMutex
 )
 
@@ -49,6 +49,13 @@ type (
 		key     string
 		options *fieldOptions
 		err     error
+	}
+
+	// requiredCacheKey includes the tag, because a type can have different options
+	// in different tags, like json and form.
+	requiredCacheKey struct {
+		tag string
+		tp  reflect.Type
 	}
 
 	requiredCacheValue struct {
@@ -533,8 +540,9 @@ func setValueFromString(kind reflect.Kind, value reflect.Value, str string) erro
 }
 
 func structValueRequired(tag string, tp reflect.Type) (bool, error) {
+	key := requiredCacheKey{tag: tag, tp: tp}
 	structCacheLock.RLock()
-	val, ok := structRequiredCache[tp]
+	val, ok := structRequiredCache[key]
 	structCacheLock.RUnlock()
 	if ok {
 		return val.required, val.err
@@ -542,7 +550,7 @@ func structValueRequired(tag string, tp reflect.Type) (bool, error) {
 
 	required, err := implicitValueRequiredStruct(tag, tp)
 	structCacheLock.Lock()
-	structRequiredCache[tp] = requiredCacheValue{
+	structRequiredCache[key] = requiredCacheValue{
 		required: required,
 		err:      err,
 	}
