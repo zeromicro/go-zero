@@ -4,10 +4,8 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"math/rand"
 	"strconv"
 	"sync/atomic"
-	"time"
 
 	red "github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -38,11 +36,8 @@ type RedisLock struct {
 	id      string
 }
 
-func init() {
-	rand.NewSource(time.Now().UnixNano())
-}
-
-// NewRedisLock returns a RedisLock.
+// NewRedisLock returns a RedisLock with a default lease of 500 milliseconds.
+// Acquiring the lock again with the same instance renews the lease.
 func NewRedisLock(store *Redis, key string) *RedisLock {
 	return &RedisLock{
 		store: store,
@@ -100,7 +95,8 @@ func (rl *RedisLock) ReleaseCtx(ctx context.Context) (bool, error) {
 	return reply == 1, nil
 }
 
-// SetExpire sets the expiration.
+// SetExpire sets the lease for subsequent acquisitions to the given number
+// of seconds plus 500 milliseconds. It does not change the current lease.
 func (rl *RedisLock) SetExpire(seconds int) {
 	atomic.StoreUint32(&rl.seconds, uint32(seconds))
 }
