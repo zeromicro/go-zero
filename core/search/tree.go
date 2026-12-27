@@ -100,6 +100,10 @@ func (t *Tree) next(n *node, route string, result *Result) bool {
 			return true
 		}
 
+		if len(token) == 0 {
+			return false
+		}
+
 		for k, v := range n.children[1] {
 			if t.next(v, rest, result) {
 				addParam(result, k[1:], token)
@@ -113,6 +117,10 @@ func (t *Tree) next(n *node, route string, result *Result) bool {
 	if child, ok := n.children[0][route]; ok && child.item != nil {
 		result.Item = child.item
 		return true
+	}
+
+	if len(route) == 0 {
+		return false
 	}
 
 	for k, v := range n.children[1] {
