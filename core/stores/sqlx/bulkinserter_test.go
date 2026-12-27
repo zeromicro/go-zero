@@ -197,6 +197,48 @@ func TestBulkInserter_ParseStatement(t *testing.T) {
 			expect: "/* user's name */ INSERT INTO users(name) VALUES ('a'), ('a')",
 		},
 		{
+			name:   "comma in comment before values",
+			stmt:   "INSERT INTO t(a,b) VALUES /* a, b */ (?, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO t(a,b) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "parenthesis in comment between values",
+			stmt:   "INSERT INTO t(a,b) VALUES (? /* (optional */, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO t(a,b) VALUES ('a' /* (optional */, 1), ('a' /* (optional */, 1)",
+		},
+		{
+			name:   "comments with keyword and columns",
+			stmt:   "/* values (x) */ INSERT INTO t(a /* c, d) */, b) VALUES (?, now())",
+			args:   []any{"a"},
+			expect: "/* values (x) */ INSERT INTO t(a /* c, d) */, b) VALUES ('a', now()), ('a', now())",
+		},
+		{
+			name:   "apostrophe in line comment",
+			stmt:   "-- user's name\nINSERT INTO t(a, b) VALUES (?, 'x')",
+			args:   []any{"a"},
+			expect: "-- user's name\nINSERT INTO t(a, b) VALUES ('a', 'x'), ('a', 'x')",
+		},
+		{
+			name:   "empty line comments",
+			stmt:   "--\n-- header\n--\nINSERT INTO t(a, b) VALUES (?, ?)",
+			args:   []any{"a", 1},
+			expect: "--\n-- header\n--\nINSERT INTO t(a, b) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "comma in line comment before values",
+			stmt:   "INSERT INTO t(a, b) VALUES --a, b\n(?, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO t(a, b) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "comment marks in quotes",
+			stmt:   "INSERT INTO t(a, b, c) VALUES ('/*', ?, '*/')",
+			args:   []any{"a"},
+			expect: "INSERT INTO t(a, b, c) VALUES ('/*', 'a', '*/'), ('/*', 'a', '*/')",
+		},
+		{
 			name:   "escaped quote and parentheses in quotes",
 			stmt:   `INSERT INTO users(name, note) VALUES (?, '\')(')`,
 			args:   []any{"a"},

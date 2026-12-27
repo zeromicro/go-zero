@@ -20,6 +20,8 @@ const (
 
 var (
 	emptyBulkStmt bulkStmt
+	// commentOrQuotedRegex matches comments and quoted strings or names.
+	commentOrQuotedRegex = regexp.MustCompile("(?s)/\\*.*?\\*/|--[^\n]*|#[ \t][^\n]*|'(?:\\\\.|[^'\\\\])*'|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`")
 	// valuesRegex matches the values keyword up to the opening parenthesis of the values.
 	valuesRegex = regexp.MustCompile("(?i)(\\bvalues\\b)[^(),'\"`]*\\(")
 )
@@ -156,7 +158,8 @@ func (in *dbInserter) RemoveAll() any {
 }
 
 func parseInsertStmt(stmt string) (bulkStmt, error) {
-	loc := valuesRegex.FindStringSubmatchIndex(stmt)
+	masked := maskCommentsAndQuoted(stmt)
+	loc := valuesRegex.FindStringSubmatchIndex(masked)
 	if loc == nil || loc[0] == 0 {
 		return emptyBulkStmt, fmt.Errorf("bad sql: %q", stmt)
 	}
@@ -164,11 +167,11 @@ func parseInsertStmt(stmt string) (bulkStmt, error) {
 	pos, keywordEnd, left := loc[0], loc[3], loc[1]-1
 
 	var columns int
-	right := strings.LastIndexByte(stmt[:pos], ')')
+	right := strings.LastIndexByte(masked[:pos], ')')
 	if right > 0 {
-		left := strings.LastIndexByte(stmt[:right], '(')
+		left := strings.LastIndexByte(masked[:right], '(')
 		if left > 0 {
-			values := stmt[left+1 : right]
+			values := masked[left+1 : right]
 			values = stringx.Filter(values, func(r rune) bool {
 				return r == ' ' || r == '\t' || r == '\r' || r == '\n'
 			})
@@ -182,7 +185,7 @@ func parseInsertStmt(stmt string) (bulkStmt, error) {
 	var variables int
 	var valueFormat string
 	var suffix string
-	size, count := scanValues(stmt[left:])
+	size, count := scanValues(masked[left:])
 	if size > 0 {
 		valueFormat = stmt[left : left+size]
 		variables = strings.Count(valueFormat, "?")
@@ -203,33 +206,36 @@ func parseInsertStmt(stmt string) (bulkStmt, error) {
 	}, nil
 }
 
+// maskCommentsAndQuoted replaces comments with spaces and quoted parts with quotes,
+// so that their content is not parsed. The positions in the statement stay the same.
+func maskCommentsAndQuoted(stmt string) string {
+	return commentOrQuotedRegex.ReplaceAllStringFunc(stmt, func(s string) string {
+		if s[0] == '/' || s[0] == '-' || s[0] == '#' {
+			return strings.Repeat(" ", len(s))
+		}
+		return strings.Repeat("'", len(s))
+	})
+}
+
 // scanValues returns the size of the parenthesized values that s starts with,
 // and the number of values in it. The size is 0 if the parentheses are not closed.
 func scanValues(s string) (size, count int) {
 	var depth int
-	var quote byte
 	count = 1
 
 	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		switch {
-		case quote != 0:
-			if ch == '\\' {
-				i++
-			} else if ch == quote {
-				quote = 0
-			}
-		case ch == '\'' || ch == '"' || ch == '`':
-			quote = ch
-		case ch == '(':
+		switch s[i] {
+		case '(':
 			depth++
-		case ch == ')':
+		case ')':
 			depth--
 			if depth == 0 {
 				return i + 1, count
 			}
-		case ch == ',' && depth == 1:
-			count++
+		case ',':
+			if depth == 1 {
+				count++
+			}
 		}
 	}
 
