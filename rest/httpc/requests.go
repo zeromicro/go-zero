@@ -138,6 +138,7 @@ func fillPath(u *nurl.URL, val map[string]any) error {
 			if !ok {
 				return fmt.Errorf("missing path variable %q", name)
 			}
+			// Ignore ok because formatValue returns "" on failure, and path variables cannot be empty.
 			value, _ := formatValue(ival)
 			if len(value) == 0 {
 				return fmt.Errorf("empty path variable %q", name)
