@@ -3,6 +3,7 @@ package sqlx
 import (
 	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +16,13 @@ import (
 const (
 	flushInterval = time.Second
 	maxBulkRows   = 1000
-	valuesKeyword = "values"
 )
 
-var emptyBulkStmt bulkStmt
+var (
+	emptyBulkStmt bulkStmt
+	// valuesRegex matches the values keyword up to the opening parenthesis of the values.
+	valuesRegex = regexp.MustCompile("(?i)(\\bvalues\\b)[^(),'\"`]*\\(")
+)
 
 type (
 	// ResultHandler defines the method of result handlers.
@@ -152,18 +156,19 @@ func (in *dbInserter) RemoveAll() any {
 }
 
 func parseInsertStmt(stmt string) (bulkStmt, error) {
-	lower := strings.ToLower(stmt)
-	pos := strings.Index(lower, valuesKeyword)
-	if pos <= 0 {
+	loc := valuesRegex.FindStringSubmatchIndex(stmt)
+	if loc == nil || loc[0] == 0 {
 		return emptyBulkStmt, fmt.Errorf("bad sql: %q", stmt)
 	}
 
+	pos, keywordEnd, left := loc[0], loc[3], loc[1]-1
+
 	var columns int
-	right := strings.LastIndexByte(lower[:pos], ')')
+	right := strings.LastIndexByte(stmt[:pos], ')')
 	if right > 0 {
-		left := strings.LastIndexByte(lower[:right], '(')
+		left := strings.LastIndexByte(stmt[:right], '(')
 		if left > 0 {
-			values := lower[left+1 : right]
+			values := stmt[left+1 : right]
 			values = stringx.Filter(values, func(r rune) bool {
 				return r == ' ' || r == '\t' || r == '\r' || r == '\n'
 			})
@@ -177,31 +182,56 @@ func parseInsertStmt(stmt string) (bulkStmt, error) {
 	var variables int
 	var valueFormat string
 	var suffix string
-	left := strings.IndexByte(lower[pos:], '(')
-	if left > 0 {
-		right = strings.IndexByte(lower[pos+left:], ')')
-		if right > 0 {
-			values := lower[pos+left : pos+left+right]
-			for _, x := range values {
-				if x == '?' {
-					variables++
-				}
-			}
-			valueFormat = stmt[pos+left : pos+left+right+1]
-			suffix = strings.TrimSpace(stmt[pos+left+right+1:])
-		}
+	size, count := scanValues(stmt[left:])
+	if size > 0 {
+		valueFormat = stmt[left : left+size]
+		variables = strings.Count(valueFormat, "?")
+		suffix = strings.TrimSpace(stmt[left+size:])
 	}
 
 	if variables == 0 {
 		return emptyBulkStmt, fmt.Errorf("no variables: %q", stmt)
 	}
-	if columns > 0 && columns != variables {
+	if columns > 0 && columns != variables && columns != count {
 		return emptyBulkStmt, fmt.Errorf("columns and variables mismatch: %q", stmt)
 	}
 
 	return bulkStmt{
-		prefix:      stmt[:pos+len(valuesKeyword)],
+		prefix:      stmt[:keywordEnd],
 		valueFormat: valueFormat,
 		suffix:      suffix,
 	}, nil
+}
+
+// scanValues returns the size of the parenthesized values that s starts with,
+// and the number of values in it. The size is 0 if the parentheses are not closed.
+func scanValues(s string) (size, count int) {
+	var depth int
+	var quote byte
+	count = 1
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case quote != 0:
+			if ch == '\\' {
+				i++
+			} else if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"' || ch == '`':
+			quote = ch
+		case ch == '(':
+			depth++
+		case ch == ')':
+			depth--
+			if depth == 0 {
+				return i + 1, count
+			}
+		case ch == ',' && depth == 1:
+			count++
+		}
+	}
+
+	return 0, 0
 }
