@@ -92,7 +92,8 @@ func DisableLog() {
 }
 
 // NewAdaptiveShedder returns an adaptive shedder.
-// opts can be used to customize the Shedder.
+// When enabled, it panics if the bucket count is non-positive or the window
+// provides less than one nanosecond per bucket.
 func NewAdaptiveShedder(opts ...ShedderOption) Shedder {
 	if !enabled.True() {
 		return newNopShedder()
@@ -106,7 +107,14 @@ func NewAdaptiveShedder(opts ...ShedderOption) Shedder {
 	for _, opt := range opts {
 		opt(&options)
 	}
+	if options.buckets <= 0 {
+		panic("buckets must be positive")
+	}
 	bucketDuration := options.window / time.Duration(options.buckets)
+	if bucketDuration <= 0 {
+		panic("window must allow at least one nanosecond per bucket")
+	}
+
 	newBucket := func() *collection.Bucket[int64] {
 		return new(collection.Bucket[int64])
 	}
@@ -265,7 +273,7 @@ func WithCpuThreshold(threshold int64) ShedderOption {
 	}
 }
 
-// WithWindow customizes the Shedder with given
+// WithWindow sets the total duration of the rolling window.
 func WithWindow(window time.Duration) ShedderOption {
 	return func(opts *shedderOptions) {
 		opts.window = window
