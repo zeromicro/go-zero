@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"github.com/zeromicro/go-zero/core/errorx"
 )
 
 const (
@@ -133,7 +131,7 @@ func ForEach[T any](generate GenerateFunc[T], mapper ForEachFunc[T], opts ...Opt
 // and reduces the output elements with given reducer.
 func MapReduce[T, U, V any](generate GenerateFunc[T], mapper MapperFunc[T, U], reducer ReducerFunc[U, V],
 	opts ...Option) (V, error) {
-	panicChan := &onceChan{channel: make(chan any)}
+	panicChan := &onceChan{channel: make(chan any, 1)}
 	source := buildSource(generate, panicChan)
 	return mapReduceWithPanicChan(source, panicChan, mapper, reducer, opts...)
 }
@@ -141,7 +139,7 @@ func MapReduce[T, U, V any](generate GenerateFunc[T], mapper MapperFunc[T, U], r
 // MapReduceChan maps all elements from source, and reduce the output elements with given reducer.
 func MapReduceChan[T, U, V any](source <-chan T, mapper MapperFunc[T, U], reducer ReducerFunc[U, V],
 	opts ...Option) (V, error) {
-	panicChan := &onceChan{channel: make(chan any)}
+	panicChan := &onceChan{channel: make(chan any, 1)}
 	return mapReduceWithPanicChan(source, panicChan, mapper, reducer, opts...)
 }
 
@@ -254,41 +252,27 @@ func executeMappers[T, U any](mCtx mapperContext[T, U]) {
 
 // mapReduceWithPanicChan maps all elements from source, and reduce the output elements with given reducer.
 func mapReduceWithPanicChan[T, U, V any](source <-chan T, panicChan *onceChan, mapper MapperFunc[T, U],
-	reducer ReducerFunc[U, V], opts ...Option) (val V, err error) {
+	reducer ReducerFunc[U, V], opts ...Option) (V, error) {
 	options := buildOptions(opts...)
-	// output is used to write the final result
+	// Cancellation can race with reducer writes. Only close done, never output.
 	output := make(chan V)
-	defer func() {
-		// reducer can only write once, if more, panic
-		for range output {
-			panic("more than one element written in reducer")
-		}
-	}()
-
-	// collector is used to collect data from mapper, and consume in reducer
 	collector := make(chan U, options.workers)
-	// if done is closed, all mappers and reducer should stop processing
 	done := make(chan struct{})
 	writer := newGuardedWriter(options.ctx, output, done)
-	var closeOnce sync.Once
-	// use atomic type to avoid data race
-	var retErr errorx.AtomicError
-	finish := func() {
-		closeOnce.Do(func() {
-			close(done)
-			close(output)
-		})
-	}
-	cancel := once(func(err error) {
-		if err != nil {
-			retErr.Set(err)
-		} else {
-			retErr.Set(ErrCancelWithNil)
+	var retErr error
+	finish := once(func(e error) {
+		if e != nil {
+			drain(source)
 		}
-
-		drain(source)
-		finish()
+		retErr = e
+		close(done)
 	})
+	cancel := func(e error) {
+		if e == nil {
+			e = ErrCancelWithNil
+		}
+		finish(e)
+	}
 
 	go func() {
 		defer func() {
@@ -296,7 +280,7 @@ func mapReduceWithPanicChan[T, U, V any](source <-chan T, panicChan *onceChan, m
 			if r := recover(); r != nil {
 				panicChan.write(buildPanicInfo(r, debug.Stack()))
 			}
-			finish()
+			finish(nil)
 		}()
 
 		reducer(collector, writer, cancel)
@@ -314,25 +298,35 @@ func mapReduceWithPanicChan[T, U, V any](source <-chan T, panicChan *onceChan, m
 		workers:   options.workers,
 	})
 
-	select {
-	case <-options.ctx.Done():
-		cancel(context.DeadlineExceeded)
-		err = context.DeadlineExceeded
-	case v := <-panicChan.channel:
-		// drain output here, otherwise for loop panic in defer
-		drain(output)
-		panic(v)
-	case v, ok := <-output:
-		if e := retErr.Load(); e != nil {
-			err = e
-		} else if ok {
-			val = v
-		} else {
-			err = ErrReduceNoOutput
+	var val, zero V
+	var wrote bool
+	for {
+		select {
+		case <-options.ctx.Done():
+			cancel(context.DeadlineExceeded)
+			return zero, context.DeadlineExceeded
+		case v := <-output:
+			if wrote {
+				finish(nil)
+				panic("more than one element written in reducer")
+			}
+			val, wrote = v, true
+		case <-done:
+			if retErr != nil {
+				return zero, retErr
+			}
+			// All stages have finished. A buffered panic takes precedence over output.
+			select {
+			case v := <-panicChan.channel:
+				panic(v)
+			default:
+			}
+			if !wrote {
+				return zero, ErrReduceNoOutput
+			}
+			return val, nil
 		}
 	}
-
-	return
 }
 
 func newOptions() *mapReduceOptions {
@@ -366,11 +360,19 @@ func newGuardedWriter[T any](ctx context.Context, channel chan<- T, done <-chan 
 }
 
 func (gw guardedWriter[T]) Write(v T) {
+	// Skip writes after cancellation even if the channel is ready.
+	select {
+	case <-gw.ctx.Done():
+		return
+	case <-gw.done:
+		return
+	default:
+	}
+
 	select {
 	case <-gw.ctx.Done():
 	case <-gw.done:
-	default:
-		gw.channel <- v
+	case gw.channel <- v:
 	}
 }
 
