@@ -3,6 +3,7 @@ package trace
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +21,7 @@ func TestStartAgent(t *testing.T) {
 		endpoint4  = "localhost:1236"
 		endpoint5  = "udp://localhost:6831"
 		endpoint6  = "localhost:1237"
-		endpoint71 = "/tmp/trace.log"
+		endpoint71 = os.DevNull
 		endpoint72 = "/not-exist-fs/trace.log"
 	)
 	c1 := Config{
@@ -121,7 +122,7 @@ func TestCreateExporter_ValidExporters(t *testing.T) {
 			name: "valid file exporter",
 			config: Config{
 				Name:     "file-test",
-				Endpoint: "/tmp/trace-test.log",
+				Endpoint: os.DevNull,
 				Batcher:  kindFile,
 			},
 			wantErr: false,
@@ -280,7 +281,7 @@ func TestStartAgent_WithEndpoint(t *testing.T) {
 			name: "valid endpoint with file exporter",
 			config: Config{
 				Name:     "test-with-endpoint",
-				Endpoint: "/tmp/test-trace.log",
+				Endpoint: os.DevNull,
 				Batcher:  kindFile,
 				Sampler:  1.0,
 			},

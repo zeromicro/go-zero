@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewWriter(t *testing.T) {
@@ -100,8 +103,10 @@ func TestConsoleWriter(t *testing.T) {
 
 func TestNewFileWriter(t *testing.T) {
 	t.Run("access", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(file, nil, 0600))
 		_, err := newFileWriter(LogConf{
-			Path: "/not-exists",
+			Path: file,
 		})
 		assert.Error(t, err)
 	})

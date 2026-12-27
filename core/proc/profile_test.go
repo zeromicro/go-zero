@@ -1,7 +1,7 @@
 package proc
 
 import (
-	"strings"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,5 +16,10 @@ func TestProfile(t *testing.T) {
 	profiler.Stop()
 	// stop twice
 	profiler.Stop()
-	assert.True(t, strings.Contains(c.String(), ".pprof"))
+	if runtime.GOOS == "windows" {
+		// StartProfile returns a no-op stopper on Windows.
+		assert.NotContains(t, c.String(), ".pprof")
+	} else {
+		assert.Contains(t, c.String(), ".pprof")
+	}
 }

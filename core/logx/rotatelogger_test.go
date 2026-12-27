@@ -7,11 +7,12 @@ import (
 	"path"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
+
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/fs"
 	"github.com/zeromicro/go-zero/core/stringx"
 )
@@ -174,34 +175,22 @@ func TestSizeLimitRotateRuleOutdatedFiles(t *testing.T) {
 	})
 
 	t.Run("no backups", func(t *testing.T) {
-		boundary := time.Now().Add(-time.Hour * time.Duration(hoursPerDay) * 2).Format(time.DateOnly)
-		f1, err := os.CreateTemp(os.TempDir(), "go-zero-test-"+boundary)
-		assert.NoError(t, err)
-		f2, err := os.CreateTemp(os.TempDir(), "go-zero-test-"+boundary)
-		assert.NoError(t, err)
-		boundary1 := time.Now().Add(time.Hour * time.Duration(hoursPerDay) * 2).Format(time.DateOnly)
-		f3, err := os.CreateTemp(os.TempDir(), "go-zero-test-"+boundary1)
-		assert.NoError(t, err)
-		t.Cleanup(func() {
-			_ = f1.Close()
-			_ = os.Remove(f1.Name())
-			_ = f2.Close()
-			_ = os.Remove(f2.Name())
-			_ = f3.Close()
-			_ = os.Remove(f3.Name())
-		})
+		dir := t.TempDir()
+		prefix := filepath.Join(dir, "test-")
+		old := prefix + time.Now().AddDate(0, 0, -2).Format(time.DateOnly)
+		recent := prefix + time.Now().Format(time.DateOnly)
+		require.NoError(t, os.WriteFile(old, nil, 0600))
+		require.NoError(t, os.WriteFile(recent, nil, 0600))
 		rule := SizeLimitRotateRule{
-			DailyRotateRule: DailyRotateRule{
-				filename: path.Join(os.TempDir(), "go-zero-test-"),
-				days:     1,
-			},
+			DailyRotateRule: DailyRotateRule{filename: prefix, days: 1},
 		}
-		assert.NotEmpty(t, rule.OutdatedFiles())
+		assert.Equal(t, []string{old}, rule.OutdatedFiles())
 
 		logger := new(RotateLogger)
 		logger.rule = &rule
 		logger.maybeDeleteOutdatedFiles()
-		assert.Empty(t, rule.OutdatedFiles())
+		assert.NoFileExists(t, old)
+		assert.FileExists(t, recent)
 	})
 }
 
@@ -289,42 +278,23 @@ func TestRotateLoggerMayCompressFile(t *testing.T) {
 
 func TestRotateLoggerMayCompressFileTrue(t *testing.T) {
 	redirectStdoutToDevNull(t)
-
-	filename, err := fs.TempFilenameWithText("foo")
-	assert.Nil(t, err)
-	logger, err := NewLogger(filename, new(DailyRotateRule), true)
-	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-	}
+	filename := filepath.Join(t.TempDir(), "backup.log")
+	require.NoError(t, os.WriteFile(filename, []byte("foo"), 0600))
+	logger := RotateLogger{compress: true}
 	logger.maybeCompressFile(filename)
-	_, err = os.Stat(filename)
-	assert.NotNil(t, err)
+	assert.NoFileExists(t, filename)
+	assert.FileExists(t, filename+gzipExt)
 }
 
 func TestRotateLoggerRotate(t *testing.T) {
-	filename, err := fs.TempFilenameWithText("foo")
-	assert.Nil(t, err)
-	logger, err := NewLogger(filename, new(DailyRotateRule), true)
-	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer func() {
-			os.Remove(logger.getBackupFilename())
-			os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-		}()
-	}
-	err = logger.rotate()
-	switch v := err.(type) {
-	case *os.LinkError:
-		// avoid rename error on docker container
-		assert.Equal(t, syscall.EXDEV, v.Err)
-	case *os.PathError:
-		// ignore remove error for tests,
-		// files are cleaned in GitHub actions.
-		assert.Equal(t, "remove", v.Op)
-	default:
-		assert.Nil(t, err)
-	}
+	filename := filepath.Join(t.TempDir(), "test.log")
+	logger, err := NewLogger(filename, DefaultRotateRule(filename, "-", 0, false), false)
+	require.NoError(t, err)
+	backup := logger.getBackupFilename()
+	require.NoError(t, logger.rotate())
+	defer logger.Close()
+	assert.FileExists(t, backup)
+	assert.FileExists(t, filename)
 }
 
 func TestRotateLoggerWrite(t *testing.T) {
@@ -390,21 +360,6 @@ func TestRotateLoggerWithSizeLimitRotateRuleMayCompressFile(t *testing.T) {
 	assert.Nil(t, err)
 }
 
-func TestRotateLoggerWithSizeLimitRotateRuleMayCompressFileTrue(t *testing.T) {
-	redirectStdoutToDevNull(t)
-
-	filename, err := fs.TempFilenameWithText("foo")
-	assert.Nil(t, err)
-	logger, err := NewLogger(filename, new(SizeLimitRotateRule), true)
-	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-	}
-	logger.maybeCompressFile(filename)
-	_, err = os.Stat(filename)
-	assert.NotNil(t, err)
-}
-
 func TestRotateLoggerWithSizeLimitRotateRuleMayCompressFileFailed(t *testing.T) {
 	redirectStdoutToDevNull(t)
 
@@ -419,28 +374,14 @@ func TestRotateLoggerWithSizeLimitRotateRuleMayCompressFileFailed(t *testing.T) 
 }
 
 func TestRotateLoggerWithSizeLimitRotateRuleRotate(t *testing.T) {
-	filename, err := fs.TempFilenameWithText("foo")
-	assert.Nil(t, err)
-	logger, err := NewLogger(filename, new(SizeLimitRotateRule), true)
-	assert.Nil(t, err)
-	if len(filename) > 0 {
-		defer func() {
-			os.Remove(logger.getBackupFilename())
-			os.Remove(filepath.Base(logger.getBackupFilename()) + ".gz")
-		}()
-	}
-	err = logger.rotate()
-	switch v := err.(type) {
-	case *os.LinkError:
-		// avoid rename error on docker container
-		assert.Equal(t, syscall.EXDEV, v.Err)
-	case *os.PathError:
-		// ignore remove error for tests,
-		// files are cleaned in GitHub actions.
-		assert.Equal(t, "remove", v.Op)
-	default:
-		assert.Nil(t, err)
-	}
+	filename := filepath.Join(t.TempDir(), "test.log")
+	logger, err := NewLogger(filename, NewSizeLimitRotateRule(filename, "-", 0, 1, 0, false), false)
+	require.NoError(t, err)
+	backup := logger.getBackupFilename()
+	require.NoError(t, logger.rotate())
+	defer logger.Close()
+	assert.FileExists(t, backup)
+	assert.FileExists(t, filename)
 }
 
 func TestRotateLoggerWithSizeLimitRotateRuleWrite(t *testing.T) {
