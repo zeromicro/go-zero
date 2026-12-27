@@ -63,3 +63,14 @@ func TestGunzipHandler_NoGzipButTelling(t *testing.T) {
 	handler.ServeHTTP(resp, req)
 	assert.Equal(t, http.StatusBadRequest, resp.Code)
 }
+
+func TestGunzipHandlerHeaderExceedsLimit(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(codec.Gzip([]byte("hello"))))
+	req.Header.Set(httpx.ContentEncoding, gzipEncoding)
+	req.ContentLength = -1
+	resp := httptest.NewRecorder()
+	MaxBytesHandler(8)(GunzipHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("unexpected call with oversized gzip header")
+	}))).ServeHTTP(resp, req)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, resp.Code)
+}

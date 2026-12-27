@@ -2,6 +2,7 @@ package handler
 
 import (
 	"compress/gzip"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -16,11 +17,20 @@ func GunzipHandler(next http.Handler) http.Handler {
 		if strings.Contains(r.Header.Get(httpx.ContentEncoding), gzipEncoding) {
 			reader, err := gzip.NewReader(r.Body)
 			if err != nil {
-				w.WriteHeader(http.StatusBadRequest)
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+				} else {
+					w.WriteHeader(http.StatusBadRequest)
+				}
 				return
 			}
 
-			r.Body = reader
+			if body, ok := r.Body.(*limitedBody); ok {
+				r.Body = http.MaxBytesReader(w, reader, body.limit)
+			} else {
+				r.Body = reader
+			}
 		}
 
 		next.ServeHTTP(w, r)

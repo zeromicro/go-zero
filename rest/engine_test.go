@@ -1,10 +1,12 @@
 package rest
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/zeromicro/go-zero/core/codec"
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/fs"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -341,6 +344,64 @@ func TestEngine_checkedTimeout(t *testing.T) {
 	})
 	for _, test := range tests {
 		assert.Equal(t, test.expect, ng.checkedTimeout(test.timeout))
+	}
+}
+
+func TestEngineBodyLimit(t *testing.T) {
+	const mib = 1 << 20
+	for _, test := range []struct {
+		name                     string
+		size                     int
+		global, route            int64
+		plain, unknown, disabled bool
+		wantLimit                int64
+	}{
+		{name: "gzip", size: 2 * mib, global: mib, wantLimit: mib},
+		{name: "gzip at limit", size: mib, global: mib},
+		{name: "smaller route", size: 513, global: mib, route: 512, unknown: true, wantLimit: 512},
+		{name: "larger route", size: 513, global: 512, route: 1024},
+		{name: "middleware off", size: 513, global: 512, disabled: true},
+		{name: "zero limit", size: 513},
+		{name: "plain unknown length", size: 513, global: 512, plain: true, unknown: true, wantLimit: 512},
+		{name: "plain at limit", size: 512, global: 512, plain: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ng := newEngine(RestConf{
+				MaxBytes:    test.global,
+				Middlewares: MiddlewaresConf{MaxBytes: !test.disabled, Gunzip: true},
+			})
+			var fr featuredRoutes
+			WithMaxBytes(test.route)(&fr)
+			chn := ng.buildChainWithNativeMiddlewares(fr, Route{}, nil)
+			body := bytes.Repeat([]byte("x"), test.size)
+			if !test.plain {
+				body = codec.Gzip(body)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+			if !test.plain {
+				req.Header.Set("Content-Encoding", "gzip")
+			}
+			if test.unknown {
+				req.ContentLength = -1
+			}
+
+			resp := httptest.NewRecorder()
+			chn.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
+				n, err := io.Copy(io.Discard, r.Body)
+				if test.wantLimit > 0 {
+					assert.Equal(t, test.wantLimit, n)
+					var tooLarge *http.MaxBytesError
+					if assert.ErrorAs(t, err, &tooLarge) {
+						assert.Equal(t, test.wantLimit, tooLarge.Limit)
+					}
+				} else {
+					assert.NoError(t, err)
+					assert.Equal(t, int64(test.size), n)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}).ServeHTTP(resp, req)
+			assert.Equal(t, http.StatusNoContent, resp.Code)
+		})
 	}
 }
 
