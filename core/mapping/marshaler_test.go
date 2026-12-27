@@ -146,6 +146,206 @@ func TestMarshal_Anonymous(t *testing.T) {
 	})
 }
 
+func TestMarshal_AnonymousPtr(t *testing.T) {
+	type BaseHeader struct {
+		Token string `header:"token"`
+	}
+
+	t.Run("set", func(t *testing.T) {
+		m, err := Marshal(struct {
+			*BaseHeader
+			ID int `path:"id"`
+		}{BaseHeader: &BaseHeader{Token: "token_xxx"}, ID: 1})
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]map[string]any{
+			"header": {"token": "token_xxx"},
+			"path":   {"id": 1},
+		}, m)
+	})
+
+	t.Run("nil", func(t *testing.T) {
+		_, err := Marshal(struct {
+			*BaseHeader
+			ID int `path:"id"`
+		}{ID: 1})
+		assert.EqualError(t, err, `field "BaseHeader" is nil`)
+	})
+
+	t.Run("nil optional", func(t *testing.T) {
+		m, err := Marshal(struct {
+			*BaseHeader `header:",optional"`
+			ID          int `path:"id"`
+		}{ID: 1})
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]map[string]any{"path": {"id": 1}}, m)
+	})
+}
+
+func TestMarshal_AnonymousNonStruct(t *testing.T) {
+	type ID string
+
+	m, err := Marshal(struct {
+		ID   `path:"id"`
+		Page int `form:"page"`
+	}{ID: "abc", Page: 1})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		"path": {"id": ID("abc")},
+		"form": {"page": 1},
+	}, m)
+}
+
+func TestMarshal_AnonymousInterface(t *testing.T) {
+	type (
+		Base       any
+		BaseHeader struct {
+			Token string `header:"token"`
+		}
+		request struct {
+			Base
+			ID int `path:"id"`
+		}
+	)
+
+	m, err := Marshal(request{Base: BaseHeader{Token: "token_xxx"}, ID: 1})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		"header": {"token": "token_xxx"},
+		"path":   {"id": 1},
+	}, m)
+
+	m, err = Marshal(request{ID: 1})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		emptyTag: {"Base": nil},
+		"path":   {"id": 1},
+	}, m)
+
+	_, err = Marshal(request{Base: (*BaseHeader)(nil), ID: 1})
+	assert.EqualError(t, err, `field "Base" is nil`)
+}
+
+func TestMarshal_Unexported(t *testing.T) {
+	type (
+		baseHeader struct {
+			Token string `header:"token"`
+			cache string
+		}
+		id   string
+		data any
+	)
+
+	m, err := Marshal(struct {
+		baseHeader
+		id
+		data
+		ID    int `path:"id"`
+		cache string
+	}{
+		baseHeader: baseHeader{Token: "token_xxx", cache: "a"},
+		id:         "b",
+		data:       baseHeader{Token: "token_yyy"},
+		ID:         1,
+		cache:      "c",
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		"header": {"token": "token_xxx"},
+		"path":   {"id": 1},
+	}, m)
+}
+
+func TestMarshal_AnonymousInterfacePointerChain(t *testing.T) {
+	type Base any
+	type header struct {
+		Token string `header:"token"`
+	}
+	type request struct{ Base }
+	type optional struct {
+		Base `header:",optional,options=[a,b]"`
+	}
+
+	h := &header{Token: "abc"}
+	p := &h
+	m, err := Marshal(request{&p})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{"header": {"token": "abc"}}, m)
+
+	h = nil
+	for _, v := range []any{&p, p, (**header)(nil)} {
+		m, err = Marshal(request{v})
+		assert.Nil(t, m)
+		assert.EqualError(t, err, `field "Base" is nil`)
+
+		m, err = Marshal(optional{v})
+		assert.NoError(t, err)
+		assert.Empty(t, m)
+	}
+
+	n := 42
+	ptr := &n
+	m, err = Marshal(request{&ptr})
+	assert.NoError(t, err)
+	assert.Same(t, &ptr, m[emptyTag]["Base"])
+}
+
+func TestMarshal_UnexportedEmbeddedValidation(t *testing.T) {
+	type inner struct {
+		Token string `header:"token,options=[a,b]"`
+	}
+
+	for _, v := range []any{
+		struct {
+			inner `header:",options=[a,b]"`
+		}{inner{"a"}},
+		struct {
+			*inner `header:",range=[1:3]"`
+		}{&inner{"a"}},
+	} {
+		m, err := Marshal(v)
+		assert.Nil(t, m)
+		assert.EqualError(t, err, `cannot validate unexported field "inner"`)
+	}
+
+	type request struct {
+		*inner `header:",optional"`
+	}
+	m, err := Marshal(request{})
+	assert.NoError(t, err)
+	assert.Empty(t, m)
+
+	m, err = Marshal(request{&inner{"a"}})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{"header": {"token": "a"}}, m)
+
+	_, err = Marshal(request{&inner{"c"}})
+	assert.EqualError(t, err, `field "c" not in options`)
+}
+
+func TestMarshal_EmbeddedCycles(t *testing.T) {
+	type Base any
+	type node struct{ Base }
+	n := &node{}
+	n.Base = n
+	m, err := Marshal(n)
+	assert.Nil(t, m)
+	assert.EqualError(t, err, `cyclic embedded field "Base"`)
+
+	type recursive *recursive
+	m, err = Marshal(node{recursive(nil)})
+	assert.NoError(t, err)
+	assert.IsType(t, recursive(nil), m[emptyTag]["Base"])
+
+	type Other any
+	shared := &struct{ ID int }{1}
+	m, err = Marshal(struct {
+		Base
+		Other
+	}{shared, shared})
+	assert.NoError(t, err)
+	assert.Equal(t, 1, m[emptyTag]["ID"])
+}
+
 func TestMarshal_Ptr(t *testing.T) {
 	v := &struct {
 		Name      string `path:"name"`
