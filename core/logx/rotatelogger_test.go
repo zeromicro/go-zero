@@ -108,6 +108,13 @@ func TestDailyRotateRuleShallRotate(t *testing.T) {
 	assert.True(t, rule.ShallRotate(0))
 }
 
+func TestSanitizeBackupTime(t *testing.T) {
+	const stamp = "2026-01-02T15:04:05+08:00"
+
+	assert.Equal(t, "2026-01-02T15-04-05+08-00", sanitizeBackupTime(stamp, "windows"))
+	assert.Equal(t, stamp, sanitizeBackupTime(stamp, "linux"))
+}
+
 func TestSizeLimitRotateRuleMarkRotated(t *testing.T) {
 	t.Run("size limit rule", func(t *testing.T) {
 		var rule SizeLimitRotateRule

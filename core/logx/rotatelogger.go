@@ -430,8 +430,11 @@ func getNowDate() string {
 }
 
 func formatBackupTime(t time.Time) string {
-	timestamp := t.Format(fileTimeFormat)
-	if runtime.GOOS == "windows" {
+	return sanitizeBackupTime(t.Format(fileTimeFormat), runtime.GOOS)
+}
+
+func sanitizeBackupTime(timestamp, goos string) string {
+	if goos == "windows" {
 		timestamp = strings.ReplaceAll(timestamp, ":", "-")
 	}
 	return timestamp
