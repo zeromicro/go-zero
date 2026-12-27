@@ -24,22 +24,28 @@ func TestBulkExecutor(t *testing.T) {
 
 func TestBulkExecutorFlushInterval(t *testing.T) {
 	const (
-		caches = 10
-		size   = 5
+		caches   = 10
+		size     = 5
+		interval = time.Millisecond
 	)
-	var wait sync.WaitGroup
 
-	wait.Add(1)
+	flushed := make(chan int, size)
 	executor := NewBulkExecutor(func(items []any) {
-		assert.Equal(t, size, len(items))
-		wait.Done()
-	}, WithBulkTasks(caches), WithBulkInterval(time.Millisecond*100))
+		flushed <- len(items)
+	}, WithBulkTasks(caches), WithBulkInterval(interval))
+	start := delayTicker(executor.executor)
 
 	for i := 0; i < size; i++ {
 		executor.Add(1)
 	}
 
-	wait.Wait()
+	start()
+	select {
+	case got := <-flushed:
+		assert.Equal(t, size, got)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the partial batch")
+	}
 }
 
 func TestBulkExecutorEmpty(t *testing.T) {

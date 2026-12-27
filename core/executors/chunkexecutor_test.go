@@ -23,22 +23,28 @@ func TestChunkExecutor(t *testing.T) {
 
 func TestChunkExecutorFlushInterval(t *testing.T) {
 	const (
-		caches = 10
-		size   = 5
+		caches   = 10
+		size     = 5
+		interval = time.Millisecond
 	)
-	var wait sync.WaitGroup
 
-	wait.Add(1)
+	flushed := make(chan int, size)
 	executor := NewChunkExecutor(func(items []any) {
-		assert.Equal(t, size, len(items))
-		wait.Done()
-	}, WithChunkBytes(caches), WithFlushInterval(time.Millisecond*100))
+		flushed <- len(items)
+	}, WithChunkBytes(caches), WithFlushInterval(interval))
+	start := delayTicker(executor.executor)
 
 	for i := 0; i < size; i++ {
 		executor.Add(1, 1)
 	}
 
-	wait.Wait()
+	start()
+	select {
+	case got := <-flushed:
+		assert.Equal(t, size, got)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for the partial batch")
+	}
 }
 
 func TestChunkExecutorEmpty(t *testing.T) {
