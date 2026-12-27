@@ -14,6 +14,8 @@ const (
 )
 
 // Marshal returns a map of fields for a struct or a non-nil pointer to a struct.
+// For any other input, Marshal returns a nil map and an error.
+//
 // optional=another is not implemented, and it's hard to implement and not commonly used.
 // support anonymous field, e.g.:
 //

@@ -714,12 +714,16 @@ func TestMarshal_Array(t *testing.T) {
 }
 
 func TestMarshalInvalidInput(t *testing.T) {
+	ptr := &struct{}{}
+
 	for _, test := range []struct {
 		name  string
 		input any
 	}{
 		{"nil", nil},
 		{"nil struct pointer", (*struct{})(nil)},
+		{"pointer to struct pointer", &ptr},
+		{"map", map[string]any{}},
 		{"scalar", 42},
 	} {
 		t.Run(test.name, func(t *testing.T) {
