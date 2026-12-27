@@ -49,6 +49,8 @@ type (
 )
 
 // NewPeriodLimit returns a PeriodLimit with given parameters.
+// If period or quota is non-positive, Take and TakeCtx return OverQuota
+// and a nil error without contacting Redis.
 func NewPeriodLimit(period, quota int, limitStore *redis.Redis, keyPrefix string,
 	opts ...PeriodOption) *PeriodLimit {
 	limiter := &PeriodLimit{
@@ -72,6 +74,10 @@ func (h *PeriodLimit) Take(key string) (int, error) {
 
 // TakeCtx requests a permit with context, it returns the permit state.
 func (h *PeriodLimit) TakeCtx(ctx context.Context, key string) (int, error) {
+	if h.period <= 0 || h.quota <= 0 {
+		return OverQuota, nil
+	}
+
 	resp, err := h.limitStore.ScriptRunCtx(ctx, periodScript, []string{h.keyPrefix + key}, []string{
 		strconv.Itoa(h.quota),
 		strconv.Itoa(h.calcExpireSeconds()),

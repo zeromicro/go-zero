@@ -71,3 +71,14 @@ func TestQuotaFull(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, HitQuota, val)
 }
+
+func TestPeriodLimit_InvalidConfig(t *testing.T) {
+	for _, tc := range []struct{ period, quota int }{{-1, 2}, {0, 2}, {1, 0}, {1, -1}} {
+		for _, opts := range [][]PeriodOption{nil, {Align()}} {
+			l := NewPeriodLimit(tc.period, tc.quota, nil, "invalid", opts...)
+			state, err := l.Take("key")
+			assert.NoError(t, err)
+			assert.Equal(t, OverQuota, state)
+		}
+	}
+}

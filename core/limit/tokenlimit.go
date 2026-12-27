@@ -42,10 +42,15 @@ type TokenLimiter struct {
 }
 
 // NewTokenLimiter returns a new TokenLimiter that allows events up to rate and permits
-// bursts of at most burst tokens.
+// bursts of at most burst tokens. If rate or burst is non-positive, the limiter
+// rejects all requests without contacting Redis. During Redis outages, the
+// local refill rate is capped at one token per nanosecond.
 func NewTokenLimiter(rate, burst int, store *redis.Redis, key string) *TokenLimiter {
 	tokenKey := fmt.Sprintf(tokenFormat, key)
 	timestampKey := fmt.Sprintf(timestampFormat, key)
+
+	// Sub-nanosecond waits round down to zero in the local limiter.
+	rescueRate := min(rate, int(time.Second))
 
 	return &TokenLimiter{
 		rate:          rate,
@@ -54,7 +59,7 @@ func NewTokenLimiter(rate, burst int, store *redis.Redis, key string) *TokenLimi
 		tokenKey:      tokenKey,
 		timestampKey:  timestampKey,
 		redisAlive:    1,
-		rescueLimiter: xrate.NewLimiter(xrate.Every(time.Second/time.Duration(rate)), burst),
+		rescueLimiter: xrate.NewLimiter(xrate.Limit(rescueRate), burst),
 	}
 }
 
@@ -69,20 +74,22 @@ func (lim *TokenLimiter) AllowCtx(ctx context.Context) bool {
 }
 
 // AllowN reports whether n events may happen at time now.
-// Use this method if you intend to drop / skip events that exceed the rate.
-// Otherwise, use Reserve or Wait.
+// A negative n is rejected without changing the token count.
 func (lim *TokenLimiter) AllowN(now time.Time, n int) bool {
 	return lim.reserveN(context.Background(), now, n)
 }
 
 // AllowNCtx reports whether n events may happen at time now with incoming context.
-// Use this method if you intend to drop / skip events that exceed the rate.
-// Otherwise, use Reserve or Wait.
+// A negative n is rejected without changing the token count.
 func (lim *TokenLimiter) AllowNCtx(ctx context.Context, now time.Time, n int) bool {
 	return lim.reserveN(ctx, now, n)
 }
 
 func (lim *TokenLimiter) reserveN(ctx context.Context, now time.Time, n int) bool {
+	if lim.rate <= 0 || lim.burst <= 0 || n < 0 {
+		return false
+	}
+
 	if atomic.LoadUint32(&lim.redisAlive) == 0 {
 		return lim.rescueLimiter.AllowN(now, n)
 	}
