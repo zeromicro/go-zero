@@ -13,6 +13,7 @@ import (
 var (
 	logInterval  = time.Minute
 	writerLock   sync.Mutex
+	writeLock    sync.Mutex
 	reportWriter Writer = nil
 	logEnabled          = syncx.ForAtomicBool(true)
 )
@@ -49,7 +50,8 @@ func DisableLog() {
 	logEnabled.Set(false)
 }
 
-// SetReportWriter sets the report writer.
+// SetReportWriter sets the report writer without waiting for an in-flight Write.
+// Writes are serialized across replacements. Pass nil to disable reporting.
 func SetReportWriter(writer Writer) {
 	writerLock.Lock()
 	reportWriter = writer
@@ -214,12 +216,19 @@ func log(report *StatReport) {
 	}
 }
 
-func writeReport(report *StatReport) {
+func getReportWriter() Writer {
 	writerLock.Lock()
 	defer writerLock.Unlock()
 
-	if reportWriter != nil {
-		if err := reportWriter.Write(report); err != nil {
+	return reportWriter
+}
+
+func writeReport(report *StatReport) {
+	writeLock.Lock()
+	defer writeLock.Unlock()
+
+	if writer := getReportWriter(); writer != nil {
+		if err := writer.Write(report); err != nil {
 			logx.Error(err)
 		}
 	}

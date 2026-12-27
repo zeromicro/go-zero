@@ -3,6 +3,7 @@ package stat
 import (
 	"errors"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,9 +49,7 @@ func TestLogAndReport(t *testing.T) {
 	log(&StatReport{})
 	assert.NotEmpty(t, buf.String())
 
-	writerLock.Lock()
-	writer := reportWriter
-	writerLock.Unlock()
+	writer := getReportWriter()
 	buf = logtest.NewCollector(t)
 	t.Cleanup(func() {
 		SetReportWriter(writer)
@@ -73,4 +72,67 @@ type badWriter struct{}
 
 func (b *badWriter) Write(_ *StatReport) error {
 	return errors.New("bad")
+}
+
+func TestSetReportWriterDuringWrite(t *testing.T) {
+	old := getReportWriter()
+	defer SetReportWriter(old)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	SetReportWriter(reportWriterFunc(func(*StatReport) error {
+		close(started)
+		<-release
+		return nil
+	}))
+	var wg sync.WaitGroup
+	wg.Go(func() { writeReport(&StatReport{}) })
+	<-started
+
+	var next mockedWriter
+	replaced := make(chan struct{})
+	wg.Go(func() {
+		SetReportWriter(&next)
+		close(replaced)
+	})
+	select {
+	case <-replaced:
+	case <-time.After(time.Second):
+		t.Error("SetReportWriter blocked on the previous Write")
+	}
+	close(release)
+	wg.Wait()
+
+	report := &StatReport{Name: "next"}
+	writeReport(report)
+	SetReportWriter(nil)
+	writeReport(&StatReport{})
+	assert.Same(t, report, next.report)
+}
+
+func TestWriteReportSerialized(t *testing.T) {
+	old := getReportWriter()
+	defer SetReportWriter(old)
+
+	var count int
+	writer := reportWriterFunc(func(*StatReport) error {
+		count++
+		return nil
+	})
+	SetReportWriter(writer)
+	var wg sync.WaitGroup
+	for range 100 {
+		wg.Go(func() {
+			SetReportWriter(writer)
+			writeReport(&StatReport{})
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, 100, count)
+}
+
+type reportWriterFunc func(*StatReport) error
+
+func (f reportWriterFunc) Write(report *StatReport) error {
+	return f(report)
 }
