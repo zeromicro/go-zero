@@ -958,6 +958,18 @@ func (u *Unmarshaler) processNamedFieldWithValueFromString(fieldType reflect.Typ
 		}
 	}
 
+	if str, ok := mapValue.(string); ok && Deref(fieldType) == durationType {
+		// Fall back to integer parsing for bare nanosecond counts.
+		if d, err := time.ParseDuration(str); err == nil {
+			if err := validateValueRange(int64(d), opts); err != nil {
+				return err
+			}
+
+			SetValue(fieldType, value, reflect.ValueOf(d))
+			return nil
+		}
+	}
+
 	return fillPrimitive(fieldType, value, mapValue, opts, fullName)
 }
 

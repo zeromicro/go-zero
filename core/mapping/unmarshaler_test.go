@@ -379,6 +379,54 @@ func TestUnmarshalDurationCollectionsFromString(t *testing.T) {
 	assert.Nil(t, in.Map)
 }
 
+func TestUnmarshalDurationWithStringValues(t *testing.T) {
+	var in struct {
+		Duration time.Duration  `key:"duration"`
+		Ptr      *time.Duration `key:"ptr"`
+		Nanos    time.Duration  `key:"nanos"`
+	}
+	m := map[string]any{
+		"duration": "1m30s",
+		"ptr":      "250ms",
+		"nanos":    "60",
+	}
+	unmarshaler := NewUnmarshaler(defaultKeyName, WithStringValues())
+	if assert.NoError(t, unmarshaler.Unmarshal(m, &in)) {
+		assert.Equal(t, 90*time.Second, in.Duration)
+		if assert.NotNil(t, in.Ptr) {
+			assert.Equal(t, 250*time.Millisecond, *in.Ptr)
+		}
+		// a value without a unit is still nanoseconds
+		assert.Equal(t, time.Duration(60), in.Nanos)
+	}
+
+	m["duration"] = "soon"
+	assert.Error(t, unmarshaler.Unmarshal(m, &in))
+}
+
+func TestUnmarshalDurationStringRange(t *testing.T) {
+	var in struct {
+		Duration time.Duration `key:"duration,range=[1:1000000000]"`
+	}
+	u := NewUnmarshaler(defaultKeyName, WithStringValues())
+	for _, input := range []string{"0", "2s", "2000000000"} {
+		err := u.Unmarshal(map[string]any{"duration": input}, &in)
+		assert.ErrorIs(t, err, errNumberRange, input)
+		assert.Zero(t, in.Duration, input)
+	}
+
+	assert.NoError(t, u.Unmarshal(map[string]any{"duration": "1s"}, &in))
+	assert.Equal(t, time.Second, in.Duration)
+}
+
+func TestUnmarshalDurationStringFromJsonNumber(t *testing.T) {
+	var in struct {
+		Duration time.Duration `json:"duration,string"`
+	}
+	assert.NoError(t, UnmarshalJsonBytes([]byte(`{"duration":60}`), &in))
+	assert.Equal(t, 60*time.Nanosecond, in.Duration)
+}
+
 func TestUnmarshalDurationPtrDefault(t *testing.T) {
 	type inner struct {
 		Int      int            `key:"int"`
