@@ -35,7 +35,14 @@ func UnarySheddingInterceptor(shedder load.Shedder, metrics *stat.Metrics) grpc.
 			return
 		}
 
+		returned := false
 		defer func() {
+			// Release the in-flight request without sampling a panic as a success.
+			if !returned {
+				promise.Fail()
+				return
+			}
+
 			// UnaryTimeoutInterceptor reports timeouts as a status error rather than
 			// context.DeadlineExceeded, so both forms must be treated as failures,
 			// otherwise the shedder never learns that the service is overloaded.
@@ -47,7 +54,9 @@ func UnarySheddingInterceptor(shedder load.Shedder, metrics *stat.Metrics) grpc.
 			}
 		}()
 
-		return handler(ctx, req)
+		val, err = handler(ctx, req)
+		returned = true
+		return
 	}
 }
 
