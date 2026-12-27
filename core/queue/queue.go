@@ -29,8 +29,10 @@ type (
 		active               int32
 		channel              chan string
 		quit                 chan struct{}
+		stopOnce             sync.Once
 		listeners            []Listener
 		eventLock            sync.Mutex
+		broadcastLock        sync.Mutex
 		eventChannels        []chan any
 	}
 
@@ -81,11 +83,20 @@ func (q *Queue) AddListener(listener Listener) {
 // Broadcast broadcasts the message to all event channels.
 func (q *Queue) Broadcast(message any) {
 	go func() {
-		q.eventLock.Lock()
-		defer q.eventLock.Unlock()
+		// Keep broadcasts in the same order for every consumer.
+		q.broadcastLock.Lock()
+		defer q.broadcastLock.Unlock()
 
-		for _, channel := range q.eventChannels {
-			channel <- message
+		q.eventLock.Lock()
+		channels := q.eventChannels
+		q.eventLock.Unlock()
+
+		for _, channel := range channels {
+			select {
+			case channel <- message:
+			case <-q.quit:
+				return
+			}
 		}
 	}()
 }
@@ -108,17 +119,26 @@ func (q *Queue) SetNumProducer(count int) {
 
 // Start starts q.
 func (q *Queue) Start() {
-	q.startProducers(q.producerCount)
+	consumersDone := make(chan struct{})
+	q.startProducers(q.producerCount, consumersDone)
 	q.startConsumers(q.consumerCount)
+	go func() {
+		q.consumerRoutineGroup.Wait()
+		close(consumersDone)
+	}()
 
 	q.producerRoutineGroup.Wait()
+	q.Stop() // Also cancel broadcasts when started without producers.
 	close(q.channel)
-	q.consumerRoutineGroup.Wait()
+	<-consumersDone
 }
 
-// Stop stops q.
+// Stop requests shutdown. Active consumers finish messages already produced
+// before Start returns.
 func (q *Queue) Stop() {
-	close(q.quit)
+	q.stopOnce.Do(func() {
+		close(q.quit)
+	})
 }
 
 func (q *Queue) consume(eventChan chan any) {
@@ -128,7 +148,9 @@ func (q *Queue) consume(eventChan chan any) {
 		var err error
 		if consumer, err = q.consumerFactory(); err != nil {
 			logx.Errorf("Error on creating consumer: %v", err)
-			time.Sleep(time.Second)
+			if !q.waitForRetry() {
+				return
+			}
 		} else {
 			break
 		}
@@ -172,14 +194,16 @@ func (q *Queue) pause() {
 	}
 }
 
-func (q *Queue) produce() {
+func (q *Queue) produce(consumersDone <-chan struct{}) {
 	var producer Producer
 
 	for {
 		var err error
 		if producer, err = q.producerFactory(); err != nil {
 			logx.Errorf("Error on creating producer: %v", err)
-			time.Sleep(time.Second)
+			if !q.waitForRetry() {
+				return
+			}
 		} else {
 			break
 		}
@@ -196,8 +220,15 @@ func (q *Queue) produce() {
 			logx.Info("Quitting producer")
 			return
 		default:
-			if v, ok := q.produceOne(producer); ok {
-				q.channel <- v
+		}
+
+		if v, ok := q.produceOne(producer); ok {
+			// Stop may race with Produce. Only abandon a pending message
+			// when no consumer can receive it.
+			select {
+			case q.channel <- v:
+			case <-consumersDone:
+				return
 			}
 		}
 	}
@@ -208,6 +239,15 @@ func (q *Queue) produceOne(producer Producer) (string, bool) {
 	defer rescue.Recover()
 
 	return producer.Produce()
+}
+
+func (q *Queue) waitForRetry() bool {
+	select {
+	case <-q.quit:
+		return false
+	case <-time.After(time.Second):
+		return true
+	}
 }
 
 func (q *Queue) resume() {
@@ -228,10 +268,10 @@ func (q *Queue) startConsumers(number int) {
 	}
 }
 
-func (q *Queue) startProducers(number int) {
+func (q *Queue) startProducers(number int, consumersDone <-chan struct{}) {
 	for i := 0; i < number; i++ {
 		q.producerRoutineGroup.Run(func() {
-			q.produce()
+			q.produce(consumersDone)
 		})
 	}
 }

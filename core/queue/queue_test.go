@@ -5,8 +5,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/zeromicro/go-zero/core/threading"
 )
 
 const (
@@ -171,4 +175,95 @@ func (l *mockedListener) OnPause() {
 }
 
 func (l *mockedListener) OnResume() {
+}
+
+func TestQueue_BroadcastAfterExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := newTestQueue(nil, func() (Consumer, error) {
+			return newMockedConsumer(), nil
+		})
+		q.SetNumProducer(0)
+		q.SetNumConsumer(1)
+		q.Start()
+		q.Broadcast("late")
+		synctest.Wait()
+		if !q.eventLock.TryLock() {
+			<-q.eventChannels[0]
+			t.Fatal("broadcast held the lock after consumer exit")
+		}
+		q.eventLock.Unlock()
+	})
+}
+
+func TestQueue_StopBlockedProducer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		producer := newMockedProducer(1)
+		q := newTestQueue(func() (Producer, error) {
+			return producer, nil
+		}, func() (Consumer, error) {
+			return nil, errors.New("unavailable")
+		})
+		producer.quit = q.quit
+		q.SetNumProducer(1)
+		q.SetNumConsumer(1)
+		done := make(chan struct{})
+		go func() {
+			q.Start()
+			close(done)
+		}()
+		synctest.Wait()
+		assert.Equal(t, int32(1), atomic.LoadInt32(&producer.count))
+		q.Stop()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			<-q.channel
+			t.Fatal("producer still blocked on send")
+		}
+	})
+}
+
+func TestQueue_StopFactoryRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var producers, consumers int
+		err := errors.New("unavailable")
+		q := newTestQueue(func() (Producer, error) {
+			producers++
+			return nil, err
+		}, func() (Consumer, error) {
+			consumers++
+			return nil, err
+		})
+		q.SetNumProducer(1)
+		q.SetNumConsumer(1)
+		go q.Start()
+		synctest.Wait()
+		time.Sleep(time.Second) // Advance virtual time by one retry interval.
+		synctest.Wait()
+		q.Broadcast("pending")
+		synctest.Wait()
+		if q.eventLock.TryLock() {
+			q.eventLock.Unlock()
+		} else {
+			t.Error("pending broadcast held the event lock")
+		}
+		q.Stop()
+		q.Stop()
+		synctest.Wait()
+		assert.Equal(t, 2, producers)
+		assert.Equal(t, 2, consumers)
+	})
+}
+
+// Avoid registering global metrics shutdown listeners inside a synctest bubble.
+func newTestQueue(p ProducerFactory, c ConsumerFactory) *Queue {
+	return &Queue{
+		producerFactory:      p,
+		consumerFactory:      c,
+		producerRoutineGroup: threading.NewRoutineGroup(),
+		consumerRoutineGroup: threading.NewRoutineGroup(),
+		channel:              make(chan string),
+		quit:                 make(chan struct{}),
+	}
 }
