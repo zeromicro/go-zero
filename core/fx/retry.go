@@ -22,7 +22,7 @@ type (
 	}
 )
 
-// DoWithRetry runs fn, and retries if failed. Default to retry 3 times.
+// DoWithRetry runs fn up to three times by default, stopping on success.
 // Note that if the fn function accesses global variables outside the function
 // and performs modification operations, it is best to lock them,
 // otherwise there may be data race issues
@@ -32,7 +32,7 @@ func DoWithRetry(fn func() error, opts ...RetryOption) error {
 	}, opts...)
 }
 
-// DoWithRetryCtx runs fn, and retries if failed. Default to retry 3 times.
+// DoWithRetryCtx runs fn up to three times by default, stopping on success.
 // fn retryCount indicates the current number of retries, starting from 0
 // Note that if the fn function accesses global variables outside the function
 // and performs modification operations, it is best to lock them,
@@ -105,10 +105,11 @@ func WithInterval(interval time.Duration) RetryOption {
 	}
 }
 
-// WithRetry customizes a DoWithRetry call with given retry times.
+// WithRetry sets the maximum number of attempts, including the first.
+// Values below one are treated as one.
 func WithRetry(times int) RetryOption {
 	return func(options *retryOptions) {
-		options.times = times
+		options.times = max(1, times)
 	}
 }
 

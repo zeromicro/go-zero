@@ -225,3 +225,24 @@ func TestRetryCtx(t *testing.T) {
 		})
 	})
 }
+
+func TestRetryNonPositiveTimes(t *testing.T) {
+	failure := errors.New("operation failed")
+	for _, times := range []int{0, -1} {
+		var calls int
+		err := DoWithRetry(func() error {
+			calls++
+			return failure
+		}, WithRetry(times))
+		assert.Equal(t, 1, calls, "times=%d", times)
+		assert.ErrorIs(t, err, failure, "times=%d", times)
+
+		var attempts []int
+		err = DoWithRetryCtx(context.Background(), func(_ context.Context, retryCount int) error {
+			attempts = append(attempts, retryCount)
+			return failure
+		}, WithRetry(times))
+		assert.Equal(t, []int{0}, attempts, "times=%d", times)
+		assert.ErrorIs(t, err, failure, "times=%d", times)
+	}
+}
