@@ -28,15 +28,15 @@ func (le *limitedExecutor) logOrDiscard(execute func()) {
 	}
 
 	now := timex.Now()
-	if now-le.lastTime.Load() <= le.threshold {
+	lastTime := le.lastTime.Load()
+	if (lastTime != 0 && now-lastTime <= le.threshold) || !le.lastTime.CompareAndSwap(lastTime, now) {
 		atomic.AddUint32(&le.discarded, 1)
-	} else {
-		le.lastTime.Set(now)
-		discarded := atomic.SwapUint32(&le.discarded, 0)
-		if discarded > 0 {
-			Errorf("Discarded %d error messages", discarded)
-		}
-
-		execute()
+		return
 	}
+
+	if discarded := atomic.SwapUint32(&le.discarded, 0); discarded > 0 {
+		Errorf("Discarded %d error messages", discarded)
+	}
+
+	execute()
 }
