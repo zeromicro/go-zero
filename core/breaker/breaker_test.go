@@ -23,15 +23,33 @@ func TestCircuitBreaker_Allow(t *testing.T) {
 	t.Run("allow", func(t *testing.T) {
 		b := NewBreaker()
 		assert.True(t, len(b.Name()) > 0)
-		_, err := b.Allow()
-		assert.Nil(t, err)
+		p, err := b.Allow()
+		assert.NoError(t, err)
+		p.Accept()
 	})
 
 	t.Run("allow with ctx", func(t *testing.T) {
 		b := NewBreaker()
 		assert.True(t, len(b.Name()) > 0)
-		_, err := b.AllowCtx(context.Background())
-		assert.Nil(t, err)
+		p, err := b.AllowCtx(context.Background())
+		assert.NoError(t, err)
+		p.Reject("request failed")
+	})
+
+	t.Run("open circuit", func(t *testing.T) {
+		lt := newLoggedThrottle("test", openThrottle{})
+		lt.errWin.add("request failed")
+		history := lt.errWin.String()
+		b := circuitBreaker{throttle: lt}
+
+		p, err := b.Allow()
+		assert.Same(t, ErrServiceUnavailable, err)
+		assert.Nil(t, p)
+
+		p, err = b.AllowCtx(context.Background())
+		assert.Same(t, ErrServiceUnavailable, err)
+		assert.Nil(t, p)
+		assert.Equal(t, history, lt.errWin.String())
 	})
 
 	t.Run("allow with ctx timeout", func(t *testing.T) {
@@ -431,6 +449,14 @@ func BenchmarkGoogleBreaker(b *testing.B) {
 			return nil
 		})
 	}
+}
+
+type openThrottle struct {
+	internalThrottle
+}
+
+func (openThrottle) allow() (internalPromise, error) {
+	return nil, ErrServiceUnavailable
 }
 
 type mockedPromise struct{}
