@@ -9,6 +9,7 @@ import (
 	"net/http"
 	nurl "net/url"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/lang"
@@ -164,14 +165,23 @@ func fillPath(u *nurl.URL, val map[string]any) error {
 }
 
 // formatValue formats v for forms, headers and paths. Pointers are dereferenced,
-// and false is returned if v is nil or a nil pointer.
+// and false is returned for nil values or pointer cycles.
 func formatValue(v any) (string, bool) {
+	var seen []reflect.Type
 	val := reflect.ValueOf(v)
 	for val.Kind() == reflect.Ptr && !val.IsNil() {
 		// the methods can be defined on the pointer, let fmt.Sprint call them.
 		switch vt := val.Interface().(type) {
 		case error, fmt.Formatter, fmt.Stringer:
 			return fmt.Sprint(vt), true
+		}
+
+		// Only named pointer types can form recursive pointer chains.
+		if typ := val.Type(); typ.Name() != "" {
+			if slices.Contains(seen, typ) {
+				return "", false
+			}
+			seen = append(seen, typ)
 		}
 
 		val = val.Elem()

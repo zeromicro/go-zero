@@ -176,6 +176,10 @@ func TestDo_PtrFields(t *testing.T) {
 }
 
 func TestFormatValue(t *testing.T) {
+	type recursive *recursive
+	var cycle recursive
+	cycle = &cycle
+
 	num, price, timeout := 1, 1e6, time.Second
 	pnum := &num
 	var nilNum *int
@@ -195,6 +199,7 @@ func TestFormatValue(t *testing.T) {
 		{"stringer pointer", &timeout, "1s", true},
 		{"methods on the pointer", big.NewFloat(1.23456789012), "1.23456789012", true},
 		{"error pointer", &http.MaxBytesError{}, "http: request body too large", true},
+		{"pointer cycle", cycle, "", false},
 		{"nil", nil, "", false},
 		{"nil pointer", nilNum, "", false},
 		{"pointer to nil pointer", &nilTime, "", false},
