@@ -65,3 +65,20 @@ func TestGunzip(t *testing.T) {
 		})
 	}
 }
+
+func TestGunzipLimit(t *testing.T) {
+	const limit = 1024
+
+	t.Run("exactly the limit", func(t *testing.T) {
+		data := bytes.Repeat([]byte("a"), limit)
+		actual, err := gunzip(Gzip(data), limit)
+		assert.NoError(t, err)
+		assert.Equal(t, data, actual)
+	})
+
+	t.Run("one byte over the limit", func(t *testing.T) {
+		actual, err := gunzip(Gzip(bytes.Repeat([]byte("a"), limit+1)), limit)
+		assert.ErrorIs(t, err, errUnzipLimitExceeded)
+		assert.Nil(t, actual)
+	})
+}
