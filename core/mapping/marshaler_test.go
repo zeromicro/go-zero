@@ -712,3 +712,24 @@ func TestMarshal_Array(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, "[1]", m["json"]["h"].(string))
 }
+
+func TestMarshalInvalidInput(t *testing.T) {
+	ptr := &struct{}{}
+
+	for _, test := range []struct {
+		name  string
+		input any
+	}{
+		{"nil", nil},
+		{"nil struct pointer", (*struct{})(nil)},
+		{"pointer to struct pointer", &ptr},
+		{"map", map[string]any{}},
+		{"scalar", 42},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m, err := Marshal(test.input)
+			assert.ErrorIs(t, err, errValueNotStruct)
+			assert.Nil(t, m)
+		})
+	}
+}

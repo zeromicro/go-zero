@@ -24,8 +24,6 @@ func TestRedirectInOut(t *testing.T) {
 	restore()
 	assert.Same(t, originalStdin, os.Stdin)
 	assert.Same(t, originalStdout, os.Stdout)
-	_, err = stdin.Stat()
-	assert.ErrorIs(t, err, os.ErrClosed)
-	_, err = stdout.Stat()
-	assert.ErrorIs(t, err, os.ErrClosed)
+	assert.ErrorIs(t, stdin.Close(), os.ErrClosed)
+	assert.ErrorIs(t, stdout.Close(), os.ErrClosed)
 }

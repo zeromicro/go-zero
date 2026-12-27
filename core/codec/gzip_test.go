@@ -82,3 +82,24 @@ func TestGunzipLimit(t *testing.T) {
 		assert.Nil(t, actual)
 	})
 }
+
+func TestGunzipMultipleMembers(t *testing.T) {
+	data := append(Gzip([]byte("abc")), Gzip([]byte("def"))...)
+
+	actual, err := gunzip(data, 6)
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("abcdef"), actual)
+
+	actual, err = gunzip(data, 5)
+	assert.ErrorIs(t, err, errUnzipLimitExceeded)
+	assert.Nil(t, actual)
+}
+
+func TestGunzipInvalidChecksumAtLimit(t *testing.T) {
+	data := Gzip([]byte("abc"))
+	data[len(data)-8] ^= 1 // corrupt the CRC32 in the gzip trailer
+
+	actual, err := gunzip(data, 3)
+	assert.ErrorIs(t, err, gzip.ErrChecksum)
+	assert.Nil(t, actual)
+}

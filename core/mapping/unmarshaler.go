@@ -4,7 +4,6 @@ import (
 	"encoding"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -26,17 +25,14 @@ const (
 )
 
 var (
-	errTypeMismatch     = errors.New("type mismatch")
-	errValueNotSettable = errors.New("value is not settable")
-	errValueNotStruct   = errors.New("value type is not struct")
-	keyUnmarshaler      = NewUnmarshaler(defaultKeyName)
-	durationType        = reflect.TypeOf(time.Duration(0))
-	cacheKeys           = make(map[string][]string)
-	cacheKeysLock       sync.Mutex
-	defaultCache        = make(map[sliceDefaultKey]any)
-	defaultCacheLock    sync.Mutex
-	emptyMap            = map[string]any{}
-	emptyValue          = reflect.ValueOf(lang.Placeholder)
+	keyUnmarshaler   = NewUnmarshaler(defaultKeyName)
+	durationType     = reflect.TypeOf(time.Duration(0))
+	cacheKeys        = make(map[string][]string)
+	cacheKeysLock    sync.Mutex
+	defaultCache     = make(map[sliceDefaultKey]any)
+	defaultCacheLock sync.Mutex
+	emptyMap         = map[string]any{}
+	emptyValue       = reflect.ValueOf(lang.Placeholder)
 )
 
 type (

@@ -13,7 +13,9 @@ const (
 	tagKVSeparator = ":"
 )
 
-// Marshal marshals the given val and returns the map that contains the fields.
+// Marshal returns a map of fields for a struct or a non-nil pointer to a struct.
+// For any other input, Marshal returns a nil map and an error.
+//
 // optional=another is not implemented, and it's hard to implement and not commonly used.
 // support anonymous field, e.g.:
 //
@@ -28,8 +30,13 @@ const (
 // Unexported fields are ignored, except for exported members of embedded structs.
 // A nil embedded struct pointer is an error unless the field is optional.
 func Marshal(val any) (map[string]map[string]any, error) {
+	value := reflect.Indirect(reflect.ValueOf(val))
+	if value.Kind() != reflect.Struct {
+		return nil, errValueNotStruct
+	}
+
 	ret := make(map[string]map[string]any)
-	if err := processMembers(reflect.Indirect(reflect.ValueOf(val)), ret, nil); err != nil {
+	if err := processMembers(value, ret, nil); err != nil {
 		return nil, err
 	}
 

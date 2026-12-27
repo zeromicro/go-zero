@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -158,7 +159,7 @@ func NewSizeLimitRotateRule(filename, delimiter string, days, maxSize, maxBackup
 func (r *SizeLimitRotateRule) BackupFileName() string {
 	dir := filepath.Dir(r.filename)
 	prefix, ext := r.parseFilename()
-	timestamp := getNowDateInRFC3339Format()
+	timestamp := formatBackupTime(time.Now())
 	return filepath.Join(dir, fmt.Sprintf("%s%s%s%s", prefix, r.delimiter, timestamp, ext))
 }
 
@@ -199,7 +200,7 @@ func (r *SizeLimitRotateRule) OutdatedFiles() []string {
 
 	// test if any too old backups
 	if r.days > 0 {
-		boundary := time.Now().Add(-time.Hour * time.Duration(hoursPerDay*r.days)).Format(fileTimeFormat)
+		boundary := formatBackupTime(time.Now().Add(-time.Hour * time.Duration(hoursPerDay*r.days)))
 		boundaryFile := filepath.Join(dir, fmt.Sprintf("%s%s%s%s", prefix, r.delimiter, boundary, ext))
 		if r.gzip {
 			boundaryFile += gzipExt
@@ -426,6 +427,17 @@ func compressLogFile(file string) {
 
 func getNowDate() string {
 	return time.Now().Format(time.DateOnly)
+}
+
+func formatBackupTime(t time.Time) string {
+	return sanitizeBackupTime(t.Format(fileTimeFormat), runtime.GOOS)
+}
+
+func sanitizeBackupTime(timestamp, goos string) string {
+	if goos == "windows" {
+		timestamp = strings.ReplaceAll(timestamp, ":", "-")
+	}
+	return timestamp
 }
 
 func getNowDateInRFC3339Format() string {
