@@ -2,11 +2,13 @@ package httpc
 
 import (
 	"context"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	ztrace "github.com/zeromicro/go-zero/core/trace"
@@ -132,6 +134,79 @@ func TestDo_Ptr(t *testing.T) {
 	resp, err := Do(context.Background(), http.MethodPost, svr.URL+"/nodes/:key", data)
 	assert.Nil(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
+func TestDo_PtrFields(t *testing.T) {
+	type Data struct {
+		ID    *int64     `path:"id"`
+		Page  *int       `form:"page,optional"`
+		Since *time.Time `form:"since,optional"`
+		Token *string    `header:"X-Token,optional"`
+	}
+
+	var got Data
+	rt := router.NewRouter()
+	assert.Nil(t, rt.Handle(http.MethodPost, "/nodes/:id",
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = Data{}
+			assert.Nil(t, httpx.Parse(r, &got))
+			_, ok := r.Header["X-Token"]
+			assert.Equal(t, got.Token != nil, ok)
+			assert.Equal(t, got.Page != nil, r.URL.Query().Has("page"))
+			assert.False(t, r.URL.Query().Has("since"))
+		})))
+	svr := httptest.NewServer(rt)
+	defer svr.Close()
+
+	id, page, token := int64(1), 0, "foo"
+	for _, data := range []Data{
+		{ID: &id, Page: &page, Token: &token},
+		{ID: &id},
+	} {
+		resp, err := Do(context.Background(), http.MethodPost, svr.URL+"/nodes/:id", data)
+		assert.Nil(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, data, got)
+	}
+
+	_, err := Do(context.Background(), http.MethodPost, svr.URL+"/nodes/:id", struct {
+		ID *int64 `path:"id,optional"`
+	}{})
+	assert.ErrorContains(t, err, `empty path variable "id"`)
+}
+
+func TestFormatValue(t *testing.T) {
+	num, price, timeout := 1, 1e6, time.Second
+	pnum := &num
+	var nilNum *int
+	var nilTime *time.Time
+
+	tests := []struct {
+		name   string
+		value  any
+		expect string
+		ok     bool
+	}{
+		{"int", num, "1", true},
+		{"pointer", &num, "1", true},
+		{"pointer to pointer", &pnum, "1", true},
+		{"float", price, "1e+06", true},
+		{"float pointer", &price, "1e+06", true},
+		{"stringer pointer", &timeout, "1s", true},
+		{"methods on the pointer", big.NewFloat(1.23456789012), "1.23456789012", true},
+		{"error pointer", &http.MaxBytesError{}, "http: request body too large", true},
+		{"nil", nil, "", false},
+		{"nil pointer", nilNum, "", false},
+		{"pointer to nil pointer", &nilTime, "", false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			value, ok := formatValue(test.value)
+			assert.Equal(t, test.expect, value)
+			assert.Equal(t, test.ok, ok)
+		})
+	}
 }
 
 func TestDo_BadRequest(t *testing.T) {

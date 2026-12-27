@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	nurl "net/url"
+	"reflect"
 	"strings"
 
 	"github.com/zeromicro/go-zero/core/lang"
@@ -57,7 +58,9 @@ func (c defaultClient) do(r *http.Request) (*http.Response, error) {
 func buildFormQuery(u *nurl.URL, val map[string]any) string {
 	query := u.Query()
 	for k, v := range val {
-		query.Add(k, fmt.Sprint(v))
+		if value, ok := formatValue(v); ok {
+			query.Add(k, value)
+		}
 	}
 
 	return query.Encode()
@@ -116,7 +119,9 @@ func buildRequest(ctx context.Context, method, url string, data any) (*http.Requ
 
 func fillHeader(r *http.Request, val map[string]any) {
 	for k, v := range val {
-		r.Header.Add(k, fmt.Sprint(v))
+		if value, ok := formatValue(v); ok {
+			r.Header.Add(k, value)
+		}
 	}
 }
 
@@ -132,7 +137,7 @@ func fillPath(u *nurl.URL, val map[string]any) error {
 			if !ok {
 				return fmt.Errorf("missing path variable %q", name)
 			}
-			value := fmt.Sprint(ival)
+			value, _ := formatValue(ival)
 			if len(value) == 0 {
 				return fmt.Errorf("empty path variable %q", name)
 			}
@@ -156,6 +161,27 @@ func fillPath(u *nurl.URL, val map[string]any) error {
 
 	u.Path = strings.Join(fields, slash)
 	return nil
+}
+
+// formatValue formats v for forms, headers and paths. Pointers are dereferenced,
+// and false is returned if v is nil or a nil pointer.
+func formatValue(v any) (string, bool) {
+	val := reflect.ValueOf(v)
+	for val.Kind() == reflect.Ptr && !val.IsNil() {
+		// the methods can be defined on the pointer, let fmt.Sprint call them.
+		switch vt := val.Interface().(type) {
+		case error, fmt.Formatter, fmt.Stringer:
+			return fmt.Sprint(vt), true
+		}
+
+		val = val.Elem()
+	}
+
+	if !val.IsValid() || val.Kind() == reflect.Ptr {
+		return "", false
+	}
+
+	return fmt.Sprint(val.Interface()), true
 }
 
 func request(r *http.Request, cli client) (*http.Response, error) {
