@@ -2386,6 +2386,39 @@ func TestUnmarshalNestedStructMissing(t *testing.T) {
 	assert.Error(t, UnmarshalKey(m, &in))
 }
 
+func TestUnmarshalNestedStructMissingWithDifferentTags(t *testing.T) {
+	// the types are local to each case, because the required flag is cached globally
+	t.Run("required tag first", func(t *testing.T) {
+		type page struct {
+			Size int `json:"size" form:"size,optional"`
+		}
+		var body struct {
+			Page page `json:"page"`
+		}
+		var form struct {
+			Page page `form:"page"`
+		}
+
+		assert.ErrorContains(t, NewUnmarshaler("json").Unmarshal(emptyMap, &body), `"page" is not set`)
+		assert.NoError(t, NewUnmarshaler("form").Unmarshal(emptyMap, &form))
+	})
+
+	t.Run("optional tag first", func(t *testing.T) {
+		type page struct {
+			Sort map[string]string `json:"sort" form:"sort,optional"`
+		}
+		var body struct {
+			Page page `json:"page"`
+		}
+		var form struct {
+			Page page `form:"page"`
+		}
+
+		assert.NoError(t, NewUnmarshaler("form").Unmarshal(emptyMap, &form))
+		assert.ErrorContains(t, NewUnmarshaler("json").Unmarshal(emptyMap, &body), `"page" is not set`)
+	})
+}
+
 func TestUnmarshalAnonymousStructOptionalDepends(t *testing.T) {
 	type AnonAddress struct {
 		City            string `key:"city"`
