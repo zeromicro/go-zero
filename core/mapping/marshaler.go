@@ -24,23 +24,13 @@ const (
 //		Foo
 //		Bar string  `json:"bar"`
 //	}
+//
+// Unexported fields are ignored.
+// A nil embedded struct pointer is an error unless the field is optional.
 func Marshal(val any) (map[string]map[string]any, error) {
 	ret := make(map[string]map[string]any)
-	tp := reflect.TypeOf(val)
-	if tp.Kind() == reflect.Ptr {
-		tp = tp.Elem()
-	}
-	rv := reflect.ValueOf(val)
-	if rv.Kind() == reflect.Ptr {
-		rv = rv.Elem()
-	}
-
-	for i := 0; i < tp.NumField(); i++ {
-		field := tp.Field(i)
-		value := rv.Field(i)
-		if err := processMember(field, value, ret); err != nil {
-			return nil, err
-		}
+	if err := processMembers(reflect.Indirect(reflect.ValueOf(val)), ret); err != nil {
+		return nil, err
 	}
 
 	return ret, nil
@@ -67,6 +57,17 @@ func insertValue(collector map[string]map[string]any, tag string, key string, va
 
 func processMember(field reflect.StructField, value reflect.Value,
 	collector map[string]map[string]any) error {
+	// an embedded interface is treated as the value it holds.
+	if field.Anonymous && field.IsExported() && value.Kind() == reflect.Interface && !value.IsNil() {
+		value = value.Elem()
+	}
+
+	embeddedStruct := field.Anonymous && Deref(value.Type()).Kind() == reflect.Struct
+	// the exported fields of an unexported embedded struct are still accessible.
+	if !field.IsExported() && !embeddedStruct {
+		return nil
+	}
+
 	var key string
 	var opt *fieldOptions
 	var err error
@@ -85,24 +86,34 @@ func processMember(field reflect.StructField, value reflect.Value,
 		}
 	}
 
+	if embeddedStruct {
+		if value.Kind() == reflect.Ptr && value.IsNil() {
+			if opt != nil && opt.Optional {
+				return nil
+			}
+
+			return fmt.Errorf("field %q is nil", field.Name)
+		}
+
+		return processMembers(reflect.Indirect(value), collector)
+	}
+
 	val := value.Interface()
 	if opt != nil && opt.FromString {
 		val = fmt.Sprint(val)
 	}
 
-	if field.Anonymous {
-		anonCollector, err := Marshal(val)
-		if err != nil {
+	insertValue(collector, tag, key, val)
+
+	return nil
+}
+
+func processMembers(value reflect.Value, collector map[string]map[string]any) error {
+	tp := value.Type()
+	for i := 0; i < tp.NumField(); i++ {
+		if err := processMember(tp.Field(i), value.Field(i), collector); err != nil {
 			return err
 		}
-
-		for anonTag, anonMap := range anonCollector {
-			for anonKey, anonVal := range anonMap {
-				insertValue(collector, anonTag, anonKey, anonVal)
-			}
-		}
-	} else {
-		insertValue(collector, tag, key, val)
 	}
 
 	return nil

@@ -146,6 +146,115 @@ func TestMarshal_Anonymous(t *testing.T) {
 	})
 }
 
+func TestMarshal_AnonymousPtr(t *testing.T) {
+	type BaseHeader struct {
+		Token string `header:"token"`
+	}
+
+	t.Run("set", func(t *testing.T) {
+		m, err := Marshal(struct {
+			*BaseHeader
+			ID int `path:"id"`
+		}{BaseHeader: &BaseHeader{Token: "token_xxx"}, ID: 1})
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]map[string]any{
+			"header": {"token": "token_xxx"},
+			"path":   {"id": 1},
+		}, m)
+	})
+
+	t.Run("nil", func(t *testing.T) {
+		_, err := Marshal(struct {
+			*BaseHeader
+			ID int `path:"id"`
+		}{ID: 1})
+		assert.EqualError(t, err, `field "BaseHeader" is nil`)
+	})
+
+	t.Run("nil optional", func(t *testing.T) {
+		m, err := Marshal(struct {
+			*BaseHeader `header:",optional"`
+			ID          int `path:"id"`
+		}{ID: 1})
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]map[string]any{"path": {"id": 1}}, m)
+	})
+}
+
+func TestMarshal_AnonymousNonStruct(t *testing.T) {
+	type ID string
+
+	m, err := Marshal(struct {
+		ID   `path:"id"`
+		Page int `form:"page"`
+	}{ID: "abc", Page: 1})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		"path": {"id": ID("abc")},
+		"form": {"page": 1},
+	}, m)
+}
+
+func TestMarshal_AnonymousInterface(t *testing.T) {
+	type (
+		Base       any
+		BaseHeader struct {
+			Token string `header:"token"`
+		}
+		request struct {
+			Base
+			ID int `path:"id"`
+		}
+	)
+
+	m, err := Marshal(request{Base: BaseHeader{Token: "token_xxx"}, ID: 1})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		"header": {"token": "token_xxx"},
+		"path":   {"id": 1},
+	}, m)
+
+	m, err = Marshal(request{ID: 1})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		emptyTag: {"Base": nil},
+		"path":   {"id": 1},
+	}, m)
+
+	_, err = Marshal(request{Base: (*BaseHeader)(nil), ID: 1})
+	assert.EqualError(t, err, `field "Base" is nil`)
+}
+
+func TestMarshal_Unexported(t *testing.T) {
+	type (
+		baseHeader struct {
+			Token string `header:"token"`
+			cache string
+		}
+		id   string
+		data any
+	)
+
+	m, err := Marshal(struct {
+		baseHeader
+		id
+		data
+		ID    int `path:"id"`
+		cache string
+	}{
+		baseHeader: baseHeader{Token: "token_xxx", cache: "a"},
+		id:         "b",
+		data:       baseHeader{Token: "token_yyy"},
+		ID:         1,
+		cache:      "c",
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]map[string]any{
+		"header": {"token": "token_xxx"},
+		"path":   {"id": 1},
+	}, m)
+}
+
 func TestMarshal_Ptr(t *testing.T) {
 	v := &struct {
 		Name      string `path:"name"`
