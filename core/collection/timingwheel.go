@@ -96,7 +96,7 @@ func NewTimingWheelWithTicker(interval time.Duration, numSlots int, execute Exec
 	return tw, nil
 }
 
-// Drain drains all items and executes them.
+// Drain removes all items and runs fn asynchronously for each of them.
 func (tw *TimingWheel) Drain(fn func(key, value any)) error {
 	select {
 	case tw.drainChannel <- fn:
@@ -163,7 +163,7 @@ func (tw *TimingWheel) Stop() {
 }
 
 func (tw *TimingWheel) drainAll(fn func(key, value any)) {
-	runner := threading.NewTaskRunner(drainWorkers)
+	var tasks []*timingEntry
 
 	for _, slot := range tw.slots {
 		for e := slot.Front(); e != nil; {
@@ -178,14 +178,25 @@ func (tw *TimingWheel) drainAll(fn func(key, value any)) {
 			}
 			e = next
 			if !task.removed {
-				runner.Schedule(func() {
-					fn(task.key, task.value)
-				})
+				tasks = append(tasks, task)
 			}
 		}
 	}
 
-	runner.Wait()
+	if len(tasks) == 0 {
+		return
+	}
+
+	// Both Schedule and Wait can block on callbacks that call back into the wheel.
+	go func() {
+		runner := threading.NewTaskRunner(drainWorkers)
+		for _, task := range tasks {
+			runner.Schedule(func() {
+				fn(task.key, task.value)
+			})
+		}
+		runner.Wait()
+	}()
 }
 
 func (tw *TimingWheel) getPositionAndCircle(d time.Duration) (pos, circle int) {
