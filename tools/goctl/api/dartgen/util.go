@@ -36,6 +36,60 @@ func getBaseName(str string) string {
 	return path.Base(str)
 }
 
+// flattenInlineTypes returns a copy of api with anonymous (embedded) struct
+// members expanded into their fields. The Dart generator has no equivalent of
+// Go's embedding, and the Go/JSON shape of an embedded struct is flat, so
+// every inline member has to be replaced by the members it contributes.
+func flattenInlineTypes(api *spec.ApiSpec) *spec.ApiSpec {
+	if api == nil {
+		return nil
+	}
+
+	copied := *api
+	copied.Types = make([]spec.Type, 0, len(api.Types))
+	for _, ty := range api.Types {
+		defined, ok := ty.(spec.DefineStruct)
+		if !ok {
+			copied.Types = append(copied.Types, ty)
+			continue
+		}
+
+		defined.Members = flattenInlineMembers(defined.Members, map[string]bool{defined.RawName: true})
+		copied.Types = append(copied.Types, defined)
+	}
+	return &copied
+}
+
+func flattenInlineMembers(members []spec.Member, resolving map[string]bool) []spec.Member {
+	var result []spec.Member
+	for _, member := range members {
+		if !member.IsInline {
+			result = append(result, member)
+			continue
+		}
+
+		var embedded spec.DefineStruct
+		switch v := member.Type.(type) {
+		case spec.DefineStruct:
+			embedded = v
+		case spec.NestedStruct:
+			embedded = spec.DefineStruct{RawName: v.RawName, Members: v.Members, Docs: v.Docs}
+		default:
+			continue
+		}
+
+		// The parser resolves inline types recursively; keep the same guard
+		// here so a self-referential embedding cannot loop forever.
+		if resolving[embedded.RawName] {
+			continue
+		}
+		resolving[embedded.RawName] = true
+		result = append(result, flattenInlineMembers(embedded.Members, resolving)...)
+		delete(resolving, embedded.RawName)
+	}
+	return result
+}
+
 func getPropertyFromMember(member spec.Member) string {
 	name, err := member.GetPropertyName()
 	if err != nil {
