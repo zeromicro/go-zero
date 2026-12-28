@@ -3,6 +3,7 @@ package health
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -38,9 +39,20 @@ type (
 	}
 )
 
-// AddProbe add components probe to global comboHealthManager.
-func AddProbe(probe Probe) {
-	defaultHealthManager.addProbe(probe)
+// AddProbe registers a probe and returns a function to remove this registration.
+func AddProbe(probe Probe) func() {
+	// Give each registration a distinct identity, even for the same probe.
+	entry := &struct{ Probe }{probe}
+	manager := defaultHealthManager
+	manager.addProbe(entry)
+	return func() {
+		manager.mu.Lock()
+		defer manager.mu.Unlock()
+
+		if i := slices.Index(manager.probes, Probe(entry)); i >= 0 {
+			manager.probes = slices.Delete(manager.probes, i, i+1)
+		}
+	}
 }
 
 // CreateHttpHandler creates a health http handler based on the given probe.

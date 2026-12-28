@@ -37,6 +37,23 @@ func TestShutdown(t *testing.T) {
 	assert.Equal(t, 3, val)
 }
 
+func TestUnregisterShutdownListener(t *testing.T) {
+	wait, unregister := RegisterShutdownListener(func() {
+		t.Error("unregistered listener ran")
+	})
+	var called bool
+	var removeSelf func()
+	_, removeSelf = RegisterShutdownListener(func() {
+		removeSelf()
+		called = true
+	})
+	unregister()
+	unregister()
+	Shutdown()
+	wait()
+	assert.True(t, called)
+}
+
 func TestShutdownWithMultipleServices(t *testing.T) {
 	t.Cleanup(restoreSettings)
 
