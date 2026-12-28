@@ -210,6 +210,33 @@ func TestCacheWithLruEvicted(t *testing.T) {
 	assert.Equal(t, "second element", value)
 }
 
+func TestNewCacheNonPositiveExpire(t *testing.T) {
+	for _, expire := range []time.Duration{0, -time.Second} {
+		cache, err := NewCache(expire)
+		require.Error(t, err)
+		require.Nil(t, cache)
+	}
+}
+
+func TestCacheSetWithNonPositiveExpire(t *testing.T) {
+	cache, err := NewCache(time.Minute, WithLimit(1))
+	require.NoError(t, err)
+	defer cache.timingWheel.Stop()
+
+	for _, expire := range []time.Duration{0, -time.Second} {
+		cache.Set("existing", "value")
+		cache.SetWithExpire("missing", "value", expire)
+		_, ok := cache.Get("missing")
+		require.False(t, ok)
+		_, ok = cache.Get("existing")
+		require.True(t, ok)
+
+		cache.SetWithExpire("existing", "updated", expire)
+		_, ok = cache.Get("existing")
+		require.False(t, ok)
+	}
+}
+
 func TestKeyLruRemove(t *testing.T) {
 	tests := []struct {
 		name      string
