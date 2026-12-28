@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -97,6 +98,37 @@ func TestMustNewServer(t *testing.T) {
 	resp, err = httpc.Do(context.Background(), http.MethodGet, "http://localhost:18881/deposit_fail/100", nil)
 	assert.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestServer_buildConcurrentGrpcRoutes(t *testing.T) {
+	const count = 8
+	var ready, done sync.WaitGroup
+	ready.Add(count)
+	s := &Server{
+		dialer: func(zrpc.RpcClientConf) zrpc.Client {
+			ready.Done()
+			ready.Wait()
+			return &zrpc.RpcClient{}
+		},
+	}
+
+	// Even when descriptor loading fails, Stop must be able to close every client.
+	up := Upstream{Grpc: &zrpc.RpcClientConf{}, ProtoSets: []string{"missing.protoset"}}
+	for range count {
+		done.Go(func() {
+			s.buildGrpcRoute(up, nil, func(err error) {
+				assert.Error(t, err)
+			})
+		})
+	}
+	done.Wait()
+
+	require.Len(t, s.conns, count)
+	seen := make(map[zrpc.Client]bool)
+	for _, client := range s.conns {
+		assert.False(t, seen[client])
+		seen[client] = true
+	}
 }
 
 func TestServer_ensureUpstreamNames(t *testing.T) {
