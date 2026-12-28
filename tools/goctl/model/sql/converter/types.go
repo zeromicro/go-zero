@@ -142,6 +142,7 @@ var commonMysqlDataTypeMapString = map[string]string{
 	"tinyint":   "int64",
 	"smallint":  "int64",
 	"mediumint": "int64",
+	"middleint": "int64",
 	"int":       "int64",
 	"int1":      "int64",
 	"int2":      "int64",
@@ -163,6 +164,7 @@ var commonMysqlDataTypeMapString = map[string]string{
 	"decimal":   "float64",
 	"dec":       "float64",
 	"fixed":     "float64",
+	"numeric":   "float64",
 	"real":      "float64",
 	"bit":       "byte",
 	// date & time
@@ -184,6 +186,7 @@ var commonMysqlDataTypeMapString = map[string]string{
 	"_varchar":        "pq.StringArray",
 	"binary":          "string",
 	"bytea":           "string",
+	"longvarchar":     "string",
 	"longvarbinary":   "string",
 	"varbinary":       "string",
 	"tinytext":        "string",
