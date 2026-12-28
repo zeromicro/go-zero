@@ -2,6 +2,7 @@ package hash
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -55,6 +56,26 @@ func NewCustomConsistentHash(replicas int, fn Func) *ConsistentHash {
 	}
 }
 
+// NewConsistentHashWithNodes builds a ring with one sort. As with repeated
+// calls to Add, the last occurrence of each node representation wins.
+func NewConsistentHashWithNodes(replicas int, fn Func, nodes []any) *ConsistentHash {
+	h := NewCustomConsistentHash(replicas, fn)
+	last := make(map[string]int, len(nodes))
+	for i, node := range nodes {
+		last[repr(node)] = i
+	}
+
+	h.keys = make([]uint64, 0, len(last)*h.replicas)
+	for i, node := range nodes {
+		key := repr(node)
+		if last[key] == i {
+			h.addReplicas(node, key, h.replicas)
+		}
+	}
+	slices.Sort(h.keys)
+	return h
+}
+
 // Add adds the node with the number of h.replicas,
 // the later call will overwrite the replicas of the former calls.
 func (h *ConsistentHash) Add(node any) {
@@ -74,6 +95,11 @@ func (h *ConsistentHash) AddWithReplicas(node any, replicas int) {
 	nodeRepr := repr(node)
 	h.lock.Lock()
 	defer h.lock.Unlock()
+	h.addReplicas(node, nodeRepr, replicas)
+	slices.Sort(h.keys)
+}
+
+func (h *ConsistentHash) addReplicas(node any, nodeRepr string, replicas int) {
 	h.addNode(nodeRepr)
 
 	for i := 0; i < replicas; i++ {
@@ -81,10 +107,6 @@ func (h *ConsistentHash) AddWithReplicas(node any, replicas int) {
 		h.keys = append(h.keys, hash)
 		h.ring[hash] = append(h.ring[hash], node)
 	}
-
-	sort.Slice(h.keys, func(i, j int) bool {
-		return h.keys[i] < h.keys[j]
-	})
 }
 
 // AddWithWeight adds the node with weight, the weight can be 1 to 100, indicates the percent,
