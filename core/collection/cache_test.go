@@ -288,6 +288,28 @@ func TestCacheWithLruDel(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestCacheDelRemovesTimerOnce(t *testing.T) {
+	for _, limit := range []int{0, 1} {
+		t.Run(strconv.Itoa(limit), func(t *testing.T) {
+			// Capture cancellation requests without starting a wheel worker.
+			removals := make(chan any, 2)
+			cache := &Cache{
+				data:        map[string]any{"key": "value"},
+				lruCache:    emptyLruCache,
+				timingWheel: &TimingWheel{removeChannel: removals},
+			}
+			WithLimit(limit)(cache)
+			cache.lruCache.add("key")
+
+			cache.Del("key")
+
+			require.Len(t, removals, 1)
+			require.Equal(t, "key", <-removals)
+			require.Empty(t, cache.data)
+		})
+	}
+}
+
 func BenchmarkCache(b *testing.B) {
 	const size = 10000
 	cache, err := NewCache(time.Hour, WithLimit(size))
