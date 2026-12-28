@@ -11,14 +11,31 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zeromicro/go-zero/core/mathx"
 )
 
 var errDummy = errors.New("dummy")
 
+func TestCacheClose(t *testing.T) {
+	// The bubble cannot finish until both background workers exit.
+	synctest.Test(t, func(t *testing.T) {
+		cache, err := NewCache(time.Minute)
+		require.NoError(t, err)
+		cache.Set("key", "value")
+		synctest.Wait()
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(cache.Close)
+		}
+		wg.Wait()
+		require.ErrorIs(t, cache.timingWheel.RemoveTimer("key"), ErrClosed)
+	})
+}
+
 func TestCacheSet(t *testing.T) {
 	cache, err := NewCache(time.Second*2, WithName("any"))
 	assert.Nil(t, err)
+	defer cache.Close()
 
 	cache.Set("first", "first element")
 	cache.SetWithExpire("second", "second element", time.Second*3)
@@ -33,20 +50,9 @@ func TestCacheSet(t *testing.T) {
 
 func TestCacheSetWithExpireSoon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// NewCache starts a permanent stats loop that cannot exit the synctest bubble.
-		cache := &Cache{
-			data:           make(map[string]any),
-			expire:         time.Minute,
-			lruCache:       emptyLruCache,
-			unstableExpiry: mathx.NewUnstable(expiryDeviation),
-			stats:          &cacheStat{},
-		}
-		tw, err := NewTimingWheel(time.Second, slots, func(k, v any) {
-			cache.Del(k.(string))
-		})
+		cache, err := NewCache(time.Minute)
 		require.NoError(t, err)
-		defer tw.Stop()
-		cache.timingWheel = tw
+		defer cache.Close()
 
 		cache.Set("key", "old")
 		cache.SetWithExpire("key", "new", 500*time.Millisecond)
@@ -68,6 +74,7 @@ func TestCacheSetWithExpireSoon(t *testing.T) {
 func TestCacheDel(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
+	defer cache.Close()
 
 	cache.Set("first", "first element")
 	cache.Set("second", "second element")
@@ -83,7 +90,7 @@ func TestCacheDel(t *testing.T) {
 func TestCacheTake(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
-	defer cache.timingWheel.Stop()
+	defer cache.Close()
 
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -112,7 +119,7 @@ func TestCacheTake(t *testing.T) {
 func TestCacheTakeExists(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
-	defer cache.timingWheel.Stop()
+	defer cache.Close()
 
 	var count int32
 	var wg sync.WaitGroup
@@ -136,7 +143,7 @@ func TestCacheTakeExists(t *testing.T) {
 func TestCacheTakeError(t *testing.T) {
 	cache, err := NewCache(time.Second * 2)
 	assert.Nil(t, err)
-	defer cache.timingWheel.Stop()
+	defer cache.Close()
 
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -166,6 +173,7 @@ func TestCacheTakeError(t *testing.T) {
 func TestCacheWithLruEvicts(t *testing.T) {
 	cache, err := NewCache(time.Minute, WithLimit(3))
 	assert.Nil(t, err)
+	defer cache.Close()
 
 	cache.Set("first", "first element")
 	cache.Set("second", "second element")
@@ -188,6 +196,7 @@ func TestCacheWithLruEvicts(t *testing.T) {
 func TestCacheWithLruEvicted(t *testing.T) {
 	cache, err := NewCache(time.Minute, WithLimit(3))
 	assert.Nil(t, err)
+	defer cache.Close()
 
 	cache.Set("first", "first element")
 	cache.Set("second", "second element")
@@ -266,6 +275,7 @@ func TestKeyLruRemove(t *testing.T) {
 func TestCacheWithLruDel(t *testing.T) {
 	cache, err := NewCache(time.Minute, WithLimit(3))
 	assert.Nil(t, err)
+	defer cache.Close()
 
 	cache.Set("first", "first element")
 	cache.Set("second", "second element")
@@ -294,7 +304,7 @@ func BenchmarkCache(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(cache.timingWheel.Stop)
+	b.Cleanup(cache.Close)
 
 	keys := make([]string, size)
 	for i := range keys {
