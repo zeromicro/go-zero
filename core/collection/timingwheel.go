@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/lang"
@@ -36,6 +37,7 @@ type (
 		removeChannel chan any
 		drainChannel  chan func(key, value any)
 		stopChannel   chan lang.PlaceholderType
+		stopOnce      sync.Once
 	}
 
 	timingEntry struct {
@@ -157,9 +159,11 @@ func (tw *TimingWheel) SetTimer(key, value any, delay time.Duration) error {
 	}
 }
 
-// Stop stops tw. No more actions after stopping a TimingWheel.
+// Stop stops tw. It is safe to call Stop multiple times or concurrently.
 func (tw *TimingWheel) Stop() {
-	close(tw.stopChannel)
+	tw.stopOnce.Do(func() {
+		close(tw.stopChannel)
+	})
 }
 
 func (tw *TimingWheel) drainAll(fn func(key, value any)) {
