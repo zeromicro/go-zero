@@ -7,6 +7,11 @@ import (
 	"sync"
 )
 
+const (
+	maxCachedPaths   = 1024
+	maxCachedPathLen = 4096
+)
+
 // Middleware returns a middleware that serves files from the given file system.
 func Middleware(upath string, fs http.FileSystem) func(http.HandlerFunc) http.HandlerFunc {
 	fileServer := http.FileServer(fs)
@@ -53,9 +58,18 @@ func createFileChecker(fs http.FileSystem) func(string) bool {
 		lock.Lock()
 		defer lock.Unlock()
 
+		if exist, ok := fileChecker[upath]; ok {
+			return exist
+		}
+
 		file, err := fs.Open(upath)
-		exist = err == nil
-		fileChecker[upath] = exist
+		// Both hits and misses are keyed by client-supplied paths.
+		if len(upath) <= maxCachedPathLen {
+			if len(fileChecker) >= maxCachedPaths {
+				clear(fileChecker)
+			}
+			fileChecker[strings.Clone(upath)] = err == nil
+		}
 		if err != nil {
 			return false
 		}
