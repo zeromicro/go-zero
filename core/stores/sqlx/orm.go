@@ -3,6 +3,7 @@ package sqlx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,6 +24,9 @@ var (
 	ErrNotReadableValue = errors.New("value not addressable or interfaceable")
 	// ErrNotSettable is an error that indicates the passed in variable is not settable.
 	ErrNotSettable = errors.New("passed in variable is not settable")
+	// ErrUnexportedEmbeddedPointer is an error that indicates an embedded pointer to an unexported
+	// struct type cannot be allocated, so the caller has to allocate it before scanning.
+	ErrUnexportedEmbeddedPointer = errors.New("cannot set embedded pointer to unexported struct")
 	// ErrUnsupportedValueType is an error that indicates unsupported unmarshal type.
 	ErrUnsupportedValueType = errors.New("unsupported unmarshal type")
 )
@@ -34,6 +38,31 @@ type rowsScanner interface {
 	Scan(v ...any) error
 }
 
+// hasTaggedFields reports whether rt, or any struct type embedded in rt, carries a db tag.
+func hasTaggedFields(rt reflect.Type, visited map[reflect.Type]bool) bool {
+	if visited[rt] {
+		return false
+	}
+	visited[rt] = true
+
+	for i := 0; i < rt.NumField(); i++ {
+		field := rt.Field(i)
+		if field.Anonymous && mapping.Deref(field.Type).Kind() == reflect.Struct {
+			if hasTaggedFields(mapping.Deref(field.Type), visited) {
+				return true
+			}
+
+			continue
+		}
+
+		if len(parseTagName(field)) > 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
 func getTaggedFieldValueMap(v reflect.Value) (map[string]any, error) {
 	rt := mapping.Deref(v.Type())
 	size := rt.NumField()
@@ -42,7 +71,21 @@ func getTaggedFieldValueMap(v reflect.Value) (map[string]any, error) {
 	for i := 0; i < size; i++ {
 		field := rt.Field(i)
 		if field.Anonymous && mapping.Deref(field.Type).Kind() == reflect.Struct {
-			inner, err := getTaggedFieldValueMap(reflect.Indirect(v).Field(i))
+			if !hasTaggedFields(mapping.Deref(field.Type), make(map[reflect.Type]bool)) {
+				continue
+			}
+
+			child := reflect.Indirect(v).Field(i)
+			if child.Kind() == reflect.Ptr && child.IsNil() {
+				if !child.CanSet() {
+					return nil, fmt.Errorf("%w %v: allocate it before scanning",
+						ErrUnexportedEmbeddedPointer, child.Type().Elem())
+				}
+
+				child.Set(reflect.New(child.Type().Elem()))
+			}
+
+			inner, err := getTaggedFieldValueMap(reflect.Indirect(child))
 			if err != nil {
 				return nil, err
 			}
