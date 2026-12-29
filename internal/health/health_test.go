@@ -119,6 +119,23 @@ func TestAddGlobalProbes(t *testing.T) {
 	})
 }
 
+func TestRemoveDuplicateProbe(t *testing.T) {
+	cleanupForTest(t)
+
+	probe := NewHealthManager(probeName)
+	probe.MarkReady()
+	removeFirst := AddProbe(probe)
+	removeSecond := AddProbe(probe)
+
+	removeSecond()
+	assert.Len(t, defaultHealthManager.probes, 1)
+	removeSecond()
+	assert.True(t, defaultHealthManager.IsReady())
+
+	removeFirst()
+	assert.False(t, defaultHealthManager.IsReady())
+}
+
 func TestCreateHttpHandler(t *testing.T) {
 	cleanupForTest(t)
 	srv := httptest.NewServer(CreateHttpHandler("OK"))

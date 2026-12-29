@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,33 @@ func TestUnregisterShutdownListener(t *testing.T) {
 	Shutdown()
 	wait()
 	assert.True(t, called)
+}
+
+func TestListenerRegisteredDuringNotification(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var lm listenerManager
+		var called bool
+		wait, _ := lm.addListener(func() {
+			lm.addListener(func() {
+				called = true
+			})
+		})
+
+		lm.notifyListeners()
+		assert.False(t, called)
+
+		// The first batch's waiter must finish before the next notification.
+		var done bool
+		go func() {
+			wait()
+			done = true
+		}()
+		synctest.Wait()
+		assert.True(t, done)
+
+		lm.notifyListeners()
+		assert.True(t, called)
+	})
 }
 
 func TestShutdownWithMultipleServices(t *testing.T) {
