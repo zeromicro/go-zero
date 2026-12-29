@@ -60,6 +60,37 @@ func TestTimingWheel_Drain(t *testing.T) {
 	})
 }
 
+func TestTimingWheel_DrainCallbackCanSetTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ticker := timex.NewFakeTicker()
+		var fired int
+		tw, err := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {
+			fired++
+		}, ticker)
+		require.NoError(t, err)
+		defer tw.Stop()
+
+		// Fill every worker so scheduling the last callback also requires progress.
+		const count = drainWorkers + 1
+		for i := range count {
+			require.NoError(t, tw.SetTimer(i, i, testStep*2))
+		}
+		results := make(chan error, count)
+		require.NoError(t, tw.Drain(func(key, value any) {
+			results <- tw.SetTimer(key, value, testStep)
+		}))
+		synctest.Wait()
+		require.Len(t, results, count)
+		for range count {
+			require.NoError(t, <-results)
+		}
+
+		ticker.Tick()
+		synctest.Wait()
+		require.Equal(t, count, fired)
+	})
+}
+
 func TestTimingWheel_SetTimerAfterDrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var count int32
