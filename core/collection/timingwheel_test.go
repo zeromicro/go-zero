@@ -131,6 +131,18 @@ func TestTimingWheel_SetTimerWrongDelay(t *testing.T) {
 	})
 }
 
+func TestTimingWheel_Stop(t *testing.T) {
+	tw, err := NewTimingWheel(testStep, 10, func(k, v any) {})
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(tw.Stop)
+	}
+	wg.Wait()
+	tw.Stop()
+	require.ErrorIs(t, tw.SetTimer("key", 1, testStep), ErrClosed)
+}
+
 func TestTimingWheel_SetTimerAfterClose(t *testing.T) {
 	ticker := timex.NewFakeTicker()
 	tw, _ := NewTimingWheelWithTicker(testStep, 10, func(k, v any) {}, ticker)
