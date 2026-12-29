@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -283,4 +285,43 @@ func TestEnsureNoTrailingSlash(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+type countingFS struct {
+	opens int
+}
+
+func (fsys *countingFS) Open(name string) (http.File, error) {
+	fsys.opens++
+	if name == "example.txt" {
+		return http.Dir("testdata").Open(name)
+	}
+	return nil, fs.ErrNotExist
+}
+
+func TestFileCheckerBoundsCachedPaths(t *testing.T) {
+	fsys := new(countingFS)
+	check := createFileChecker(fsys)
+	for range 2 {
+		assert.True(t, check("example.txt"))
+		assert.False(t, check("missing"))
+	}
+	assert.Equal(t, 2, fsys.opens)
+
+	for i := range maxCachedPaths {
+		assert.False(t, check(strconv.Itoa(i)))
+	}
+	before := fsys.opens
+	assert.True(t, check("example.txt"))
+	assert.False(t, check("missing"))
+	assert.Equal(t, before+2, fsys.opens)
+}
+
+func TestFileCheckerSkipsLongPaths(t *testing.T) {
+	fsys := new(countingFS)
+	check := createFileChecker(fsys)
+	name := strings.Repeat("x", maxCachedPathLen+1)
+	assert.False(t, check(name))
+	assert.False(t, check(name))
+	assert.Equal(t, 2, fsys.opens)
 }
