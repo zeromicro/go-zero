@@ -99,6 +99,24 @@ func TestFormat(t *testing.T) {
 			hasErr: true,
 		},
 		{
+			name:   "pg cast",
+			query:  "update users set tags=$1::jsonb where id=$2::bigint and kind::text=$3",
+			args:   []any{"{}", 1, "a"},
+			expect: "update users set tags='{}'::jsonb where id=1::bigint and kind::text='a'",
+		},
+		{
+			name:   "pg dollar quoted string",
+			query:  "select $$a$$, name from users where id=$1",
+			args:   []any{1},
+			expect: "select $$a$$, name from users where id=1",
+		},
+		{
+			name:   "mysql assignment",
+			query:  "select @n:=@n+1, name from users where id=?",
+			args:   []any{1},
+			expect: "select @n:=@n+1, name from users where id=1",
+		},
+		{
 			name:   "select with date",
 			query:  "select * from user where date='2006-01-02 15:04:05' and name=:1",
 			args:   []any{"foo"},
