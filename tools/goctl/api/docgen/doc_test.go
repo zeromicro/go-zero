@@ -77,7 +77,11 @@ func TestGenDocResponseTypes(t *testing.T) {
 			doc, err := os.ReadFile(filepath.Join(dir, "demo.md"))
 			require.NoError(t, err)
 			assert.Contains(t, string(doc), "- Response: `"+test.response+"`")
+			last := -1
 			for _, want := range test.want {
+				pos := strings.Index(string(doc), want)
+				assert.Greater(t, pos, last, "unexpected type order in:\n%s", doc)
+				last = pos
 				assert.Equal(t, 1, strings.Count(string(doc), want), "%s in:\n%s", want, doc)
 			}
 			assert.Equal(t, len(test.want), strings.Count(string(doc), "type "), "%s", doc)
