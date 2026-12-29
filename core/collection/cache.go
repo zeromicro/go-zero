@@ -78,13 +78,15 @@ func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
 // Del deletes the item with the given key from c.
 func (c *Cache) Del(key string) {
 	c.lock.Lock()
+	// Removing an LRU entry calls onEvict under the lock, which already
+	// deletes the value and cancels its timer.
+	if c.lruCache.remove(key) {
+		c.lock.Unlock()
+		return
+	}
 	delete(c.data, key)
-	c.lruCache.remove(key)
 	c.lock.Unlock()
 
-	// RemoveTimer is called outside the lock to avoid performance impact from this
-	// potentially time-consuming operation. Data integrity is maintained by lruCache,
-	// which will eventually evict any remaining entries when capacity is exceeded.
 	c.timingWheel.RemoveTimer(key)
 }
 
@@ -204,7 +206,7 @@ func WithName(name string) CacheOption {
 type (
 	lru interface {
 		add(key string)
-		remove(key string)
+		remove(key string) bool
 	}
 
 	emptyLru struct{}
@@ -220,7 +222,8 @@ type (
 func (elru emptyLru) add(string) {
 }
 
-func (elru emptyLru) remove(string) {
+func (elru emptyLru) remove(string) bool {
+	return false
 }
 
 func newKeyLru(limit int, onEvict func(key string)) *keyLru {
@@ -248,10 +251,13 @@ func (klru *keyLru) add(key string) {
 	}
 }
 
-func (klru *keyLru) remove(key string) {
+func (klru *keyLru) remove(key string) bool {
 	if elem, ok := klru.elements[key]; ok {
 		klru.removeElement(elem)
+		return true
 	}
+
+	return false
 }
 
 func (klru *keyLru) removeOldest() {
