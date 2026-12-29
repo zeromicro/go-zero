@@ -258,10 +258,16 @@ func isRightInclude(b byte) (bool, error) {
 	}
 }
 
-func maybeNewValue(fieldType reflect.Type, value reflect.Value) {
+func maybeNewValue(fieldType reflect.Type, value reflect.Value) error {
 	if fieldType.Kind() == reflect.Ptr && value.IsNil() {
+		if !value.CanSet() {
+			return fmt.Errorf("%w %v: allocate it before unmarshalling", ErrUnexportedEmbeddedPointer, fieldType.Elem())
+		}
+
 		value.Set(reflect.New(value.Type().Elem()))
 	}
+
+	return nil
 }
 
 func parseGroupedSegments(val string) []string {

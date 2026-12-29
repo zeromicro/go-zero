@@ -546,7 +546,10 @@ func (u *Unmarshaler) processAnonymousFieldOptional(field reflect.StructField, v
 func (u *Unmarshaler) processAnonymousFieldRequired(field reflect.StructField, value reflect.Value,
 	m valuerWithParent, fullName string) error {
 	fieldType := field.Type
-	maybeNewValue(fieldType, value)
+	if err := maybeNewValue(fieldType, value); err != nil {
+		return err
+	}
+
 	derefedFieldType := Deref(fieldType)
 	indirectValue := reflect.Indirect(value)
 
@@ -586,7 +589,10 @@ func (u *Unmarshaler) processAnonymousStructFieldOptional(fieldType reflect.Type
 		if hasValue {
 			if !filled {
 				filled = true
-				maybeNewValue(fieldType, value)
+				if err = maybeNewValue(fieldType, value); err != nil {
+					return err
+				}
+
 				indirectValue = reflect.Indirect(value)
 			}
 			if err = u.processField(subField, indirectValue.Field(i), m, fullName); err != nil {
@@ -908,7 +914,9 @@ func (u *Unmarshaler) processNamedFieldWithValue(fieldType reflect.Type, value r
 		return fmt.Errorf("field %q is not settable", key)
 	}
 
-	maybeNewValue(fieldType, value)
+	if err := maybeNewValue(fieldType, value); err != nil {
+		return err
+	}
 
 	if yes, err := u.processFieldTextUnmarshaler(fieldType, value, mapValue); yes {
 		return err
