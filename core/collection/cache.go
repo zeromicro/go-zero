@@ -30,6 +30,7 @@ type (
 	Cache struct {
 		name           string
 		lock           sync.Mutex
+		closeOnce      sync.Once
 		data           map[string]any
 		expire         time.Duration
 		timingWheel    *TimingWheel
@@ -57,7 +58,6 @@ func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
 	if len(cache.name) == 0 {
 		cache.name = defaultCacheName
 	}
-	cache.stats = newCacheStat(cache.name, cache.size)
 
 	timingWheel, err := NewTimingWheel(time.Second, slots, func(k, v any) {
 		key, ok := k.(string)
@@ -72,7 +72,14 @@ func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
 	}
 
 	cache.timingWheel = timingWheel
+	cache.stats = newCacheStat(cache.name, cache.size, timingWheel.stopChannel)
 	return cache, nil
+}
+
+// Close stops the expiration and statistics workers. It is safe to call Close
+// multiple times. The cache should no longer be used after Close.
+func (c *Cache) Close() {
+	c.closeOnce.Do(c.timingWheel.Stop)
 }
 
 // Del deletes the item with the given key from c.
@@ -275,12 +282,12 @@ type cacheStat struct {
 	sizeCallback func() int
 }
 
-func newCacheStat(name string, sizeCallback func() int) *cacheStat {
+func newCacheStat(name string, sizeCallback func() int, done <-chan struct{}) *cacheStat {
 	st := &cacheStat{
 		name:         name,
 		sizeCallback: sizeCallback,
 	}
-	go st.statLoop()
+	go st.statLoop(done)
 	return st
 }
 
@@ -292,11 +299,17 @@ func (cs *cacheStat) IncrementMiss() {
 	atomic.AddUint64(&cs.miss, 1)
 }
 
-func (cs *cacheStat) statLoop() {
+func (cs *cacheStat) statLoop(done <-chan struct{}) {
 	ticker := time.NewTicker(statInterval)
 	defer ticker.Stop()
 
-	for range ticker.C {
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+		}
+
 		hit := atomic.SwapUint64(&cs.hit, 0)
 		miss := atomic.SwapUint64(&cs.miss, 0)
 		total := hit + miss
