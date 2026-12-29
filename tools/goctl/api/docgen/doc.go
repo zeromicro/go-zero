@@ -29,6 +29,11 @@ func genDoc(api *spec.ApiSpec, dir, filename string) error {
 	}
 	defer fp.Close()
 
+	types := make(map[string]spec.Type, len(api.Types))
+	for _, tp := range api.Types {
+		types[tp.Name()] = tp
+	}
+
 	var builder strings.Builder
 	for index, route := range api.Service.Routes() {
 		routeComment := route.JoinedDoc()
@@ -36,12 +41,12 @@ func genDoc(api *spec.ApiSpec, dir, filename string) error {
 			routeComment = "N/A"
 		}
 
-		requestContent, err := buildDoc(route.RequestType, api.Types)
+		requestContent, err := buildDoc(route.RequestType, types)
 		if err != nil {
 			return err
 		}
 
-		responseContent, err := buildDoc(route.ResponseType, api.Types)
+		responseContent, err := buildDoc(route.ResponseType, types)
 		if err != nil {
 			return err
 		}
@@ -69,16 +74,16 @@ func genDoc(api *spec.ApiSpec, dir, filename string) error {
 	return err
 }
 
-func buildDoc(route spec.Type, types []spec.Type) (string, error) {
+func buildDoc(route spec.Type, types map[string]spec.Type) (string, error) {
 	if route == nil || len(route.Name()) == 0 {
 		return "", nil
 	}
 
-	tps := make([]spec.Type, 0)
-	tps = append(tps, route)
-	if definedType, ok := route.(spec.DefineStruct); ok {
-		associatedTypes(definedType, &tps)
+	tps := associatedTypes(route, types)
+	if len(tps) == 0 {
+		return "", nil
 	}
+
 	value, err := buildTypes(tps, types)
 	if err != nil {
 		return "", err
@@ -87,27 +92,47 @@ func buildDoc(route spec.Type, types []spec.Type) (string, error) {
 	return fmt.Sprintf("\n\n```golang\n%s\n```\n", value), nil
 }
 
-func associatedTypes(tp spec.DefineStruct, tps *[]spec.Type) {
-	hasAdded := false
-	for _, item := range *tps {
-		if item.Name() == tp.Name() {
-			hasAdded = true
-			break
-		}
-	}
-	if !hasAdded {
-		*tps = append(*tps, tp)
-	}
+// associatedTypes collects the structs reachable from root, including the ones
+// behind pointers, slices and maps.
+func associatedTypes(root spec.Type, all map[string]spec.Type) []spec.Type {
+	var types []spec.Type
+	visited := make(map[string]bool)
+	var visit func(spec.Type)
+	visit = func(tp spec.Type) {
+		switch v := tp.(type) {
+		case spec.PointerType:
+			visit(v.Type)
+		case spec.ArrayType:
+			visit(v.Value)
+		case spec.MapType:
+			visit(v.Value)
+		case spec.NestedStruct:
+			for _, item := range v.Members {
+				visit(item.Type)
+			}
+		case spec.DefineStruct:
+			name := v.Name()
+			if visited[name] {
+				return
+			}
+			visited[name] = true
 
-	for _, item := range tp.Members {
-		if definedType, ok := item.Type.(spec.DefineStruct); ok {
-			associatedTypes(definedType, tps)
+			// The parser only fills in the members of directly referenced structs.
+			if defined, ok := all[name].(spec.DefineStruct); ok {
+				v = defined
+			}
+			types = append(types, v)
+			for _, item := range v.Members {
+				visit(item.Type)
+			}
 		}
 	}
+	visit(root)
+	return types
 }
 
 // buildTypes gen types to string
-func buildTypes(types, all []spec.Type) (string, error) {
+func buildTypes(types []spec.Type, all map[string]spec.Type) (string, error) {
 	var builder strings.Builder
 	first := true
 	for _, tp := range types {
@@ -124,7 +149,7 @@ func buildTypes(types, all []spec.Type) (string, error) {
 	return builder.String(), nil
 }
 
-func writeType(writer io.Writer, tp spec.Type, all []spec.Type) error {
+func writeType(writer io.Writer, tp spec.Type, all map[string]spec.Type) error {
 	fmt.Fprintf(writer, "type %s struct {\n", util.Title(tp.Name()))
 	if err := writerMembers(writer, tp, all); err != nil {
 		return err
@@ -133,23 +158,15 @@ func writeType(writer io.Writer, tp spec.Type, all []spec.Type) error {
 	return nil
 }
 
-func writerMembers(writer io.Writer, tp spec.Type, all []spec.Type) error {
+func writerMembers(writer io.Writer, tp spec.Type, all map[string]spec.Type) error {
 	structType, ok := tp.(spec.DefineStruct)
 	if !ok {
 		return fmt.Errorf("unspport struct type: %s", tp.Name())
 	}
 
-	getTargetType := func(tp string) spec.Type {
-		for _, v := range all {
-			if v.Name() == tp {
-				return v
-			}
-		}
-		return nil
-	}
 	for _, member := range structType.Members {
 		if member.IsInline {
-			inlineType := getTargetType(member.Type.Name())
+			inlineType := all[member.Type.Name()]
 			if inlineType == nil {
 				if _, err := fmt.Fprintf(writer, "%s\n", strings.Title(member.Type.Name())); err != nil {
 					return err
