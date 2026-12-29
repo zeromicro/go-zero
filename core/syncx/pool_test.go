@@ -79,3 +79,76 @@ func create() any {
 
 func destroy(_ any) {
 }
+
+func TestPoolCreateFailure(t *testing.T) {
+	for _, failure := range []string{"nil", "panic"} {
+		t.Run(failure, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				p := NewPool(1, func() any {
+					calls++
+					if calls == 1 {
+						if failure == "panic" {
+							panic("factory")
+						}
+						return nil
+					}
+					return 42
+				}, destroy)
+
+				if failure == "panic" {
+					assert.PanicsWithValue(t, "factory", func() { p.Get() })
+				} else {
+					assert.Nil(t, p.Get())
+				}
+				assert.Equal(t, 1, calls)
+
+				result := make(chan any, 1)
+				go func() { result <- p.Get() }()
+				synctest.Wait()
+				select {
+				case got := <-result:
+					assert.Equal(t, 42, got)
+				default:
+					p.Put(1)
+					<-result
+					t.Error("Get blocked after factory failure")
+				}
+			})
+		})
+	}
+}
+
+func TestPoolFailedReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		p := NewPool(1, func() any {
+			calls++
+			if calls == 2 {
+				return nil
+			}
+			return calls
+		}, destroy, WithMaxAge(time.Second))
+		item := p.Get()
+		results := make(chan any, 2)
+		for range 2 {
+			go func() { results <- p.Get() }()
+		}
+		synctest.Wait()
+		assert.Empty(t, results)
+
+		// Model a returned item that expired before the waiter acquired the lock.
+		p.lock.Lock()
+		p.head = &node{item: item, lastUsed: -1 << 62}
+		p.cond.Signal()
+		p.lock.Unlock()
+		synctest.Wait()
+
+		if !assert.Len(t, results, 2) {
+			p.Put(1)
+			p.Put(2)
+			return
+		}
+		assert.ElementsMatch(t, []any{nil, 3}, []any{<-results, <-results})
+	})
+}
