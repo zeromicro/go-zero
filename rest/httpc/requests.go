@@ -59,8 +59,10 @@ func (c defaultClient) do(r *http.Request) (*http.Response, error) {
 func buildFormQuery(u *nurl.URL, val map[string]any) string {
 	query := u.Query()
 	for k, v := range val {
-		if value, ok := formatValue(v); ok {
-			query.Add(k, value)
+		for _, item := range formItems(v) {
+			if value, ok := formatValue(item); ok {
+				query.Add(k, value)
+			}
 		}
 	}
 
@@ -193,6 +195,27 @@ func formatValue(v any) (string, bool) {
 	}
 
 	return fmt.Sprint(val.Interface()), true
+}
+
+// formItems returns the elements of a slice or an array, or just v for anything else.
+// Types with their own format, like net.IP, are not split.
+func formItems(v any) []any {
+	switch v.(type) {
+	case error, fmt.Formatter, fmt.Stringer:
+		return []any{v}
+	}
+
+	val := reflect.Indirect(reflect.ValueOf(v))
+	if kind := val.Kind(); kind != reflect.Slice && kind != reflect.Array {
+		return []any{v}
+	}
+
+	items := make([]any, val.Len())
+	for i := range items {
+		items[i] = val.Index(i).Interface()
+	}
+
+	return items
 }
 
 func request(r *http.Request, cli client) (*http.Response, error) {
