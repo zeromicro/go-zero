@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fullstorydev/grpcurl"
@@ -31,6 +32,7 @@ type (
 	Server struct {
 		*rest.Server
 		upstreams     []Upstream
+		connsMu       sync.Mutex
 		conns         []zrpc.Client
 		processHeader func(http.Header) []string
 		dialer        func(conf zrpc.RpcClientConf) zrpc.Client
@@ -68,8 +70,12 @@ func (s *Server) Stop() {
 	// the HTTP server may still be running to accept requests.
 	s.Server.Stop()
 
+	s.connsMu.Lock()
+	conns := s.conns
+	s.connsMu.Unlock()
+
 	group := threading.NewRoutineGroup()
-	for _, conn := range s.conns {
+	for _, conn := range conns {
 		group.Run(func() {
 			// ignore the error when closing the connection
 			_ = conn.Conn().Close()
@@ -140,7 +146,10 @@ func (s *Server) buildGrpcRoute(up Upstream, writer mr.Writer[rest.Route], cance
 	} else {
 		cli = zrpc.MustNewClient(*up.Grpc)
 	}
+
+	s.connsMu.Lock()
 	s.conns = append(s.conns, cli)
+	s.connsMu.Unlock()
 
 	source, err := createDescriptorSource(cli, up)
 	if err != nil {
