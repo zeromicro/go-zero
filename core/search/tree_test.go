@@ -230,3 +230,19 @@ func BenchmarkSearchTree(b *testing.B) {
 		tree.Search(query)
 	}
 }
+
+func TestSearchEmptyParamSegment(t *testing.T) {
+	tree := NewTree()
+	assert.Nil(t, tree.Add("/api/:user/profile", 1))
+	assert.Nil(t, tree.Add("/api/:user", 2))
+
+	for _, query := range []string{"/api//profile", "/api/", "/api//"} {
+		_, ok := tree.Search(query)
+		assert.False(t, ok, query)
+	}
+
+	result, ok := tree.Search("/api/alice/")
+	assert.True(t, ok)
+	assert.Equal(t, 2, result.Item.(int))
+	assert.Equal(t, map[string]string{"user": "alice"}, result.Params)
+}
