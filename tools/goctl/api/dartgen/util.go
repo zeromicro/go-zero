@@ -40,9 +40,11 @@ func getBaseName(str string) string {
 // members expanded into their fields. The Dart generator has no equivalent of
 // Go's embedding, and the Go/JSON shape of an embedded struct is flat, so
 // every inline member has to be replaced by the members it contributes.
-func flattenInlineTypes(api *spec.ApiSpec) *spec.ApiSpec {
+// Routes are pointed at the same flattened definitions, because genApi reads
+// route.RequestType directly while convertDataType rewrites api.Types in place.
+func flattenInlineTypes(api *spec.ApiSpec) (*spec.ApiSpec, error) {
 	if api == nil {
-		return nil
+		return nil, nil
 	}
 
 	copied := *api
@@ -54,38 +56,173 @@ func flattenInlineTypes(api *spec.ApiSpec) *spec.ApiSpec {
 			continue
 		}
 
-		defined.Members = flattenInlineMembers(defined.Members, map[string]bool{defined.RawName: true})
+		members, err := flattenInlineMembers(defined.Members, map[string]bool{defined.RawName: true})
+		if err != nil {
+			return nil, err
+		}
+		defined.Members = members
 		copied.Types = append(copied.Types, defined)
 	}
-	return &copied
+
+	groups := make([]spec.Group, len(api.Service.Groups))
+	for i, group := range api.Service.Groups {
+		routes := make([]spec.Route, len(group.Routes))
+		copy(routes, group.Routes)
+		for j := range routes {
+			routes[j].RequestType = flattenedType(copied.Types, routes[j].RequestType)
+			routes[j].ResponseType = flattenedType(copied.Types, routes[j].ResponseType)
+		}
+		group.Routes = routes
+		groups[i] = group
+	}
+	copied.Service.Groups = groups
+
+	return &copied, nil
 }
 
-func flattenInlineMembers(members []spec.Member, resolving map[string]bool) []spec.Member {
+func flattenedType(types []spec.Type, tp spec.Type) spec.Type {
+	if tp == nil {
+		return nil
+	}
+	for _, ty := range types {
+		if _, ok := ty.(spec.DefineStruct); ok && ty.Name() == tp.Name() {
+			return ty
+		}
+	}
+	return tp
+}
+
+// flattenInlineMembers clones members and replaces inline ones with the
+// members of the referenced struct. A field declared on the outer struct wins
+// over an embedded field with the same name, as it does in encoding/json.
+func flattenInlineMembers(members []spec.Member, resolving map[string]bool) ([]spec.Member, error) {
+	seen := make(map[string]bool, len(members))
+	for _, member := range members {
+		if member.IsInline {
+			continue
+		}
+		for _, key := range memberKeys(member) {
+			seen[key] = true
+		}
+	}
+
 	var result []spec.Member
 	for _, member := range members {
+		member = cloneMember(member)
 		if !member.IsInline {
 			result = append(result, member)
 			continue
 		}
 
-		var embedded spec.DefineStruct
-		switch v := member.Type.(type) {
-		case spec.DefineStruct:
-			embedded = v
-		case spec.NestedStruct:
-			embedded = spec.DefineStruct{RawName: v.RawName, Members: v.Members, Docs: v.Docs}
-		default:
-			continue
+		embedded, err := embeddedStruct(member.Type)
+		if err != nil {
+			return nil, err
 		}
-
 		// The parser resolves inline types recursively; keep the same guard
 		// here so a self-referential embedding cannot loop forever.
-		if resolving[embedded.RawName] {
-			continue
+		if len(embedded.RawName) > 0 {
+			if resolving[embedded.RawName] {
+				continue
+			}
+			resolving[embedded.RawName] = true
 		}
-		resolving[embedded.RawName] = true
-		result = append(result, flattenInlineMembers(embedded.Members, resolving)...)
+		children, err := flattenInlineMembers(embedded.Members, resolving)
 		delete(resolving, embedded.RawName)
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range children {
+			keys := memberKeys(child)
+			var duplicate bool
+			for _, key := range keys {
+				if seen[key] {
+					duplicate = true
+					break
+				}
+			}
+			if duplicate {
+				continue
+			}
+			for _, key := range keys {
+				seen[key] = true
+			}
+			result = append(result, child)
+		}
+	}
+	return result, nil
+}
+
+// memberKeys identifies a member by the Dart field it produces and by the
+// serialized name of every tag that participates in generation.
+func memberKeys(member spec.Member) []string {
+	keys := []string{"field:" + lowCamelCase(member.Name)}
+	for _, tag := range member.Tags() {
+		switch tag.Key {
+		case formTagKey, pathTagKey, headerTagKey, "json":
+			keys = append(keys, tag.Key+":"+tag.Name)
+		}
+	}
+	return keys
+}
+
+// embeddedStruct unwraps pointers around an embedded struct type. Unsupported
+// inline types are reported instead of silently dropping their data.
+func embeddedStruct(tp spec.Type) (spec.DefineStruct, error) {
+	for {
+		ptr, ok := tp.(spec.PointerType)
+		if !ok {
+			break
+		}
+		tp = ptr.Type
+	}
+
+	switch v := tp.(type) {
+	case spec.DefineStruct:
+		return v, nil
+	case spec.NestedStruct:
+		return spec.DefineStruct{RawName: v.RawName, Members: v.Members, Docs: v.Docs}, nil
+	default:
+		return spec.DefineStruct{}, fmt.Errorf("unsupported inline type %s", tp.Name())
+	}
+}
+
+// cloneMember gives every flattened definition its own member slices, so
+// convertDataType never converts the same member twice.
+func cloneMember(member spec.Member) spec.Member {
+	member.Type = cloneType(member.Type)
+	member.Docs = append(spec.Doc(nil), member.Docs...)
+	return member
+}
+
+func cloneType(tp spec.Type) spec.Type {
+	switch v := tp.(type) {
+	case spec.DefineStruct:
+		v.Members = cloneMembers(v.Members)
+		return v
+	case spec.NestedStruct:
+		v.Members = cloneMembers(v.Members)
+		return v
+	case spec.PointerType:
+		v.Type = cloneType(v.Type)
+		return v
+	case spec.ArrayType:
+		v.Value = cloneType(v.Value)
+		return v
+	case spec.MapType:
+		v.Value = cloneType(v.Value)
+		return v
+	default:
+		return tp
+	}
+}
+
+func cloneMembers(members []spec.Member) []spec.Member {
+	if members == nil {
+		return nil
+	}
+	result := make([]spec.Member, len(members))
+	for i, member := range members {
+		result[i] = cloneMember(member)
 	}
 	return result
 }

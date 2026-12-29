@@ -55,7 +55,10 @@ func DartCommand(_ *cobra.Command, _ []string) error {
 	}
 
 	api.Service = api.Service.JoinPrefix()
-	api = flattenInlineTypes(api)
+	api, err = flattenInlineTypes(api)
+	if err != nil {
+		return err
+	}
 	if !strings.HasSuffix(dir, "/") {
 		dir = dir + "/"
 	}

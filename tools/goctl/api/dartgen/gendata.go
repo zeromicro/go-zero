@@ -30,10 +30,10 @@ class {{.Name}}{
 		};
 	}
 
-	{{ range $.InnerClassList}}
-	{{.}}
-	{{end}}
 }
+{{end}}
+{{ range $.InnerClassList}}
+{{.}}
 {{end}}
 `
 
@@ -79,10 +79,10 @@ class {{.Name}} {
 		};
 	}
 
-	{{ range $.InnerClassList}}
-	{{.}}
-	{{end}}
 }
+{{end}}
+{{ range $.InnerClassList}}
+{{.}}
 {{end}}`
 
 type DartSpec struct {
@@ -153,6 +153,9 @@ func convertDataType(api *spec.ApiSpec, isLegacy bool) (error, *DartSpec) {
 		return nil, &result
 	}
 
+	// A nested struct reached through an embedded type appears in more than one
+	// flattened definition; emit its inner class only once.
+	emitted := make(map[string]bool)
 	for _, ty := range types {
 		defineStruct, ok := ty.(spec.DefineStruct)
 		if ok {
@@ -160,6 +163,10 @@ func convertDataType(api *spec.ApiSpec, isLegacy bool) (error, *DartSpec) {
 				structMember, ok := member.Type.(spec.NestedStruct)
 				if ok {
 					defineStruct.Members[index].Type = spec.PrimitiveType{RawName: member.Name}
+					if emitted[member.Name] {
+						continue
+					}
+					emitted[member.Name] = true
 					t := template.New("dataTemplate")
 					t = t.Funcs(funcMap)
 					tpl := dataTemplateV2
