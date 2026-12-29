@@ -33,7 +33,7 @@ func StartHttps(host string, port int, certFile, keyFile string, handler http.Ha
 }
 
 func start(host string, port int, handler http.Handler, run func(svr *http.Server) error,
-	opts ...StartOption) (err error) {
+	opts ...StartOption) error {
 	server := &http.Server{
 		Addr:    fmt.Sprintf("%s:%d", host, port),
 		Handler: handler,
@@ -43,19 +43,22 @@ func start(host string, port int, handler http.Handler, run func(svr *http.Serve
 	}
 	healthManager := health.NewHealthManager(fmt.Sprintf("%s-%s:%d", probeNamePrefix, host, port))
 
-	waitForCalled := proc.AddShutdownListener(func() {
+	waitForCalled, unregister := proc.RegisterShutdownListener(func() {
 		healthManager.MarkNotReady()
 		if e := server.Shutdown(context.Background()); e != nil {
 			logx.Error(e)
 		}
 	})
-	defer func() {
-		if errors.Is(err, http.ErrServerClosed) {
-			waitForCalled()
-		}
-	}()
 
 	healthManager.MarkReady()
-	health.AddProbe(healthManager)
-	return run(server)
+	removeProbe := health.AddProbe(healthManager)
+	err := run(server)
+	if errors.Is(err, http.ErrServerClosed) {
+		waitForCalled()
+	} else if err != nil {
+		removeProbe()
+		unregister()
+	}
+
+	return err
 }
