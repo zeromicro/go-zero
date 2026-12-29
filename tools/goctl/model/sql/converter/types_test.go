@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/ddl-parser/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 )
 
 func TestConvertDataType(t *testing.T) {
@@ -121,6 +122,8 @@ func TestConvertDataTypeWithPartialTypesMap(t *testing.T) {
       pkg: github.com/shopspring/decimal
 `), 0o644))
 	t.Chdir(dir)
+	// goctl.yaml is only read with experimental mappings on.
+	env.SetAndRestore(t, env.GoctlExperimental, env.ExperimentalOn)
 
 	tp, thirdPkg, _, err := ConvertStringDataType("decimal", false, false, true)
 	assert.NoError(t, err)
