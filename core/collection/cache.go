@@ -2,6 +2,7 @@ package collection
 
 import (
 	"container/list"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,8 +41,12 @@ type (
 	}
 )
 
-// NewCache returns a Cache with given expire.
+// NewCache returns a Cache with a positive default expiration duration.
 func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
+	if expire <= 0 {
+		return nil, errors.New("cache expiration must be positive")
+	}
+
 	cache := &Cache{
 		data:           make(map[string]any),
 		expire:         expire,
@@ -105,8 +110,14 @@ func (c *Cache) Set(key string, value any) {
 	c.SetWithExpire(key, value, c.expire)
 }
 
-// SetWithExpire sets value into c with key and expire with the given value.
+// SetWithExpire stores value under key for the given duration.
+// A non-positive duration expires the key immediately.
 func (c *Cache) SetWithExpire(key string, value any, expire time.Duration) {
+	if expire <= 0 {
+		c.Del(key)
+		return
+	}
+
 	c.lock.Lock()
 	_, ok := c.data[key]
 	c.data[key] = value
@@ -114,6 +125,10 @@ func (c *Cache) SetWithExpire(key string, value any, expire time.Duration) {
 	c.lock.Unlock()
 
 	expiry := c.unstableExpiry.AroundDuration(expire)
+	if expiry <= 0 {
+		// Jitter can round a one-nanosecond duration down to zero.
+		expiry = expire
+	}
 	if ok {
 		c.timingWheel.MoveTimer(key, expiry)
 	} else {
