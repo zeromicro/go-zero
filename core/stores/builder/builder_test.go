@@ -2,6 +2,7 @@ package builder
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"sync"
 	"testing"
 	"time"
@@ -376,4 +377,50 @@ func TestRawFieldNamesEmbeddedAndUnexported(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+type ScanOnly struct{ Data string }
+
+func (*ScanOnly) Scan(any) error { return nil }
+
+type ValueOnly struct{ Data string }
+
+func (v ValueOnly) Value() (driver.Value, error) { return v.Data, nil }
+
+func TestRawFieldNamesEmbeddedScalars(t *testing.T) {
+	type CreatedAt = time.Time
+	type Nickname = sql.NullString
+	type Row struct {
+		ID int
+		CreatedAt
+		Nickname
+		ScanOnly
+		ValueOnly
+	}
+	type Pointers struct {
+		*CreatedAt
+		*Nickname
+		*ScanOnly
+		*ValueOnly
+	}
+	type Model struct {
+		ID int
+		sql.NullString
+	}
+
+	assert.Equal(t, []string{"`ID`", "`CreatedAt`", "`Nickname`", "`ScanOnly`", "`ValueOnly`"},
+		RawFieldNames(Row{}))
+	assert.Equal(t, []string{"CreatedAt", "Nickname", "ScanOnly", "ValueOnly"},
+		RawFieldNames(&Pointers{}, true))
+	assert.Equal(t, []string{"ID", "NullString"}, RawFieldNames(struct{ Model }{}, true))
+}
+
+func TestRawFieldNamesEmbeddedScalarWrapper(t *testing.T) {
+	type Nickname struct{ sql.NullString }
+	type Tagged struct {
+		*sql.NullString `db:"nickname"`
+	}
+
+	assert.Equal(t, []string{"Nickname"}, RawFieldNames(struct{ Nickname }{}, true))
+	assert.Equal(t, []string{"nickname"}, RawFieldNames(struct{ Tagged }{}, true))
 }

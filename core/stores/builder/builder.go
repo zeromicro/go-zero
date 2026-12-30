@@ -1,10 +1,13 @@
 package builder
 
 import (
+	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 const dbTag = "db"
@@ -12,6 +15,7 @@ const dbTag = "db"
 // RawFieldNames converts a Go struct's exported fields into SQL column names,
 // recursively expanding untagged anonymous embedded structs (both value and
 // pointer types), skipping unexported fields and fields tagged with `db:"-"`.
+// Embedded time.Time and SQL scalar types remain single columns.
 // When postgreSql is true, column names are returned without backticks.
 func RawFieldNames(in any, postgreSql ...bool) []string {
 	v := reflect.ValueOf(in)
@@ -58,7 +62,7 @@ func appendRawFieldNames(out []string, typ reflect.Type, pg bool, parents []refl
 			if ft.Kind() == reflect.Ptr {
 				ft = ft.Elem()
 			}
-			if ft.Kind() == reflect.Struct {
+			if ft.Kind() == reflect.Struct && !isSQLScalar(ft) {
 				out = appendRawFieldNames(out, ft, pg, append(parents, typ))
 				continue
 			}
@@ -79,6 +83,35 @@ func appendRawFieldNames(out []string, typ reflect.Type, pg bool, parents []refl
 	}
 
 	return out
+}
+
+func isSQLScalar(t reflect.Type) bool {
+	if t == reflect.TypeFor[time.Time]() {
+		return true
+	}
+
+	// The pointer method set includes methods with value receivers.
+	if !implementsSQLScalar(reflect.PointerTo(t)) {
+		return false
+	}
+
+	// A model can inherit Scan or Value from an embedded column. Keep
+	// expanding it so that sibling columns and explicit tags are preserved.
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.Anonymous || (t.NumField() == 1 && f.Tag.Get(dbTag) == "") {
+			continue
+		}
+		if implementsSQLScalar(f.Type) || implementsSQLScalar(reflect.PointerTo(f.Type)) {
+			return false
+		}
+	}
+	return true
+}
+
+func implementsSQLScalar(t reflect.Type) bool {
+	return t.Implements(reflect.TypeFor[sql.Scanner]()) ||
+		t.Implements(reflect.TypeFor[driver.Valuer]())
 }
 
 // PostgreSqlJoin concatenates the given elements into a string.
