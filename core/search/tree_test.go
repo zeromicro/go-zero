@@ -147,6 +147,78 @@ func TestStrictSearchSibling(t *testing.T) {
 	assert.Equal(t, 3, result.Item.(int))
 }
 
+func TestSearchDifferentParamNames(t *testing.T) {
+	tests := []struct {
+		name   string
+		routes []string
+		query  string
+		expect string
+		params map[string]string
+	}{
+		{
+			name:   "static after param",
+			routes: []string{"/:id/:action", "/:user/profile"},
+			query:  "/1/profile",
+			expect: "/:user/profile",
+			params: map[string]string{"user": "1"},
+		},
+		{
+			name:   "param after param",
+			routes: []string{"/:id/:action", "/:user/profile"},
+			query:  "/1/edit",
+			expect: "/:id/:action",
+			params: map[string]string{"id": "1", "action": "edit"},
+		},
+		{
+			name:   "leftmost static",
+			routes: []string{"/:a/:b/z", "/:c/y/:d", "/:e/:f/:g"},
+			query:  "/x/y/z",
+			expect: "/:c/y/:d",
+			params: map[string]string{"c": "x", "d": "z"},
+		},
+		{
+			name:   "static before param",
+			routes: []string{"/:a/y", "/x/:b", "/:c/:d"},
+			query:  "/x/y",
+			expect: "/x/:b",
+			params: map[string]string{"b": "y"},
+		},
+		{
+			name:   "same route with other names",
+			routes: []string{"/:b/x", "/:a/x", "/:c/x"},
+			query:  "/1/x",
+			expect: "/:a/x",
+			params: map[string]string{"a": "1"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			tree := NewTree()
+			for _, route := range test.routes {
+				assert.NoError(t, tree.Add(route, route))
+			}
+
+			// the iteration order of maps is random
+			for i := 0; i < 100; i++ {
+				result, ok := tree.Search(test.query)
+				assert.True(t, ok)
+				assert.Equal(t, test.expect, result.Item)
+				assert.Equal(t, test.params, result.Params)
+			}
+		})
+	}
+}
+
+func TestSearchRepeatedParamName(t *testing.T) {
+	tree := NewTree()
+	assert.NoError(t, tree.Add("/:id/:id", 1))
+
+	result, ok := tree.Search("/a/b")
+	assert.True(t, ok)
+	assert.Equal(t, map[string]string{"id": "a"}, result.Params)
+}
+
 func TestAddDuplicate(t *testing.T) {
 	tree := NewTree()
 	err := tree.Add("/a/b", 1)
@@ -190,7 +262,7 @@ func TestSearchInvalidItem(t *testing.T) {
 func TestSearchInvalidState(t *testing.T) {
 	nd := newNode("0")
 	nd.children[0]["1"] = nil
-	assert.Error(t, add(nd, "1/2", "2"))
+	assert.Error(t, add(nd, "1/2", "/1/2", "2"))
 }
 
 func BenchmarkSearchTree(b *testing.B) {

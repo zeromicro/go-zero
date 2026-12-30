@@ -3,6 +3,7 @@ package search
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 const (
@@ -29,6 +30,7 @@ var (
 type (
 	node struct {
 		item     any
+		route    string // the route that item was added with
 		children [2]map[string]*node
 	}
 
@@ -61,7 +63,7 @@ func (t *Tree) Add(route string, item any) error {
 		return errEmptyItem
 	}
 
-	err := add(t.root, route[1:], item)
+	err := add(t.root, route[1:], route, item)
 	switch {
 	case errors.Is(err, errDupItem):
 		return duplicatedItem(route)
@@ -73,20 +75,26 @@ func (t *Tree) Add(route string, item any) error {
 }
 
 // Search searches item that associates with given route.
+// If more than one route matches, static segments take precedence over params, from left to right.
 func (t *Tree) Search(route string) (Result, bool) {
 	if len(route) == 0 || route[0] != slash {
 		return NotFound, false
 	}
 
 	var result Result
-	ok := t.next(t.root, route[1:], &result)
-	return result, ok
+	nd := t.next(t.root, route[1:], &result)
+	if nd == nil {
+		return NotFound, false
+	}
+
+	result.Item = nd.item
+	return result, true
 }
 
-func (t *Tree) next(n *node, route string, result *Result) bool {
+// next returns the node that matches route and collects the params into result.
+func (t *Tree) next(n *node, route string, result *Result) *node {
 	if len(route) == 0 && n.item != nil {
-		result.Item = n.item
-		return true
+		return n
 	}
 
 	for i := range route {
@@ -96,87 +104,127 @@ func (t *Tree) next(n *node, route string, result *Result) bool {
 
 		token := route[:i]
 		rest := route[i+1:]
-		if child, ok := n.children[0][token]; ok && t.next(child, rest, result) {
-			return true
-		}
-
-		for k, v := range n.children[1] {
-			if t.next(v, rest, result) {
-				addParam(result, k[1:], token)
-				return true
+		if child, ok := n.children[0][token]; ok {
+			if found := t.next(child, rest, result); found != nil {
+				return found
 			}
 		}
 
-		return false
+		if len(n.children[1]) > 1 {
+			return t.nextParams(n, token, rest, result)
+		}
+
+		for k, v := range n.children[1] {
+			if found := t.next(v, rest, result); found != nil {
+				addParam(result, k[1:], token)
+				return found
+			}
+		}
+
+		return nil
 	}
 
 	if child, ok := n.children[0][route]; ok && child.item != nil {
-		result.Item = child.item
-		return true
+		return child
 	}
 
+	var name string
+	var found *node
 	for k, v := range n.children[1] {
-		if v.item != nil {
-			result.Item = v.item
-			addParam(result, k[1:], route)
-			return true
+		// always choose the same one if the routes only differ in the param name
+		if v.item != nil && (found == nil || k < name) {
+			name, found = k, v
 		}
 	}
+	if found != nil {
+		addParam(result, name[1:], route)
+	}
 
-	return false
+	return found
+}
+
+// nextParams is used when n has params with different names, like /:id/a and /:name/:b.
+// More than one of them can match, choose by precedence, not by the random order of the map.
+func (t *Tree) nextParams(n *node, token, rest string, result *Result) *node {
+	var name string
+	var best Result
+	var found *node
+
+	for k, v := range n.children[1] {
+		nd := t.next(v, rest, result)
+		if nd == nil {
+			continue
+		}
+
+		if found == nil || precedes(nd.route, found.route) {
+			name, best, found = k, *result, nd
+		}
+		*result = Result{}
+	}
+
+	if found != nil {
+		*result = best
+		addParam(result, name[1:], token)
+	}
+
+	return found
 }
 
 func (nd *node) getChildren(route string) map[string]*node {
-	if len(route) > 0 && route[0] == colon {
+	if isParam(route) {
 		return nd.children[1]
 	}
 
 	return nd.children[0]
 }
 
-func add(nd *node, route string, item any) error {
-	if len(route) == 0 {
+func add(nd *node, path, route string, item any) error {
+	if len(path) == 0 {
 		if nd.item != nil {
 			return errDupItem
 		}
 
 		nd.item = item
+		nd.route = route
 		return nil
 	}
 
-	if route[0] == slash {
+	if path[0] == slash {
 		return errDupSlash
 	}
 
-	for i := range route {
-		if route[i] != slash {
+	for i := range path {
+		if path[i] != slash {
 			continue
 		}
 
-		token := route[:i]
+		token := path[:i]
 		children := nd.getChildren(token)
 		if child, ok := children[token]; ok {
 			if child == nil {
 				return errInvalidState
 			}
 
-			return add(child, route[i+1:], item)
+			return add(child, path[i+1:], route, item)
 		}
 
 		child := newNode(nil)
 		children[token] = child
-		return add(child, route[i+1:], item)
+		return add(child, path[i+1:], route, item)
 	}
 
-	children := nd.getChildren(route)
-	if child, ok := children[route]; ok {
+	children := nd.getChildren(path)
+	if child, ok := children[path]; ok {
 		if child.item != nil {
 			return errDupItem
 		}
 
 		child.item = item
+		child.route = route
 	} else {
-		children[route] = newNode(item)
+		child = newNode(item)
+		child.route = route
+		children[path] = child
 	}
 
 	return nil
@@ -198,6 +246,10 @@ func duplicatedSlash(item string) error {
 	return fmt.Errorf("duplicated slash for %s", item)
 }
 
+func isParam(token string) bool {
+	return len(token) > 0 && token[0] == colon
+}
+
 func newNode(item any) *node {
 	return &node{
 		item: item,
@@ -206,4 +258,20 @@ func newNode(item any) *node {
 			make(map[string]*node),
 		},
 	}
+}
+
+// precedes returns true if route a takes precedence over route b, both of them match the same path.
+func precedes(a, b string) bool {
+	restA, restB := a, b
+	for more := true; more; {
+		var tokenA, tokenB string
+		tokenA, restA, more = strings.Cut(restA, "/")
+		tokenB, restB, _ = strings.Cut(restB, "/")
+		if isParam(tokenA) != isParam(tokenB) {
+			return isParam(tokenB)
+		}
+	}
+
+	// always choose the same one if the routes only differ in the param names
+	return a < b
 }
