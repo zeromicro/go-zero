@@ -788,6 +788,115 @@ func TestCustomUnmarshalerStructRequest(t *testing.T) {
 	assert.Equal(t, "hello", v.Foo.Name)
 }
 
+type mockTextStatus int
+
+func (s mockTextStatus) MarshalText() ([]byte, error) {
+	return []byte("active"), nil
+}
+
+func (s *mockTextStatus) UnmarshalText(b []byte) error {
+	if string(b) != "active" {
+		return errors.New("invalid status")
+	}
+	*s = 1
+	return nil
+}
+
+type mockJSONFlag int
+
+func (f mockJSONFlag) MarshalJSON() ([]byte, error) {
+	return strconv.AppendBool(nil, f == 1), nil
+}
+
+func (f *mockJSONFlag) UnmarshalJSON(b []byte) error {
+	v, err := strconv.ParseBool(string(b))
+	if err != nil {
+		return err
+	}
+	*f = 2
+	if v {
+		*f = 1
+	}
+	return nil
+}
+
+type mockTriBool int
+
+func (b mockTriBool) MarshalJSON() ([]byte, error) {
+	switch b {
+	case 1:
+		return []byte("true"), nil
+	case 2:
+		return []byte("false"), nil
+	default:
+		return []byte("null"), nil
+	}
+}
+
+func (b *mockTriBool) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*b = 3
+		return nil
+	}
+	v, err := strconv.ParseBool(string(data))
+	if err != nil {
+		return err
+	}
+	if v {
+		*b = 1
+	} else {
+		*b = 2
+	}
+	return nil
+}
+
+func TestParseCustomUnmarshalerSliceAndNonStruct(t *testing.T) {
+	type payload struct {
+		Status   mockTextStatus         `json:"status"`
+		Statuses []mockTextStatus       `json:"statuses"`
+		Enabled  mockJSONFlag           `json:"enabled"`
+		Flags    []mockJSONFlag         `json:"flags"`
+		Tri      mockTriBool            `json:"tri"`
+		Tris     []mockTriBool          `json:"tris"`
+		RawNull  json.RawMessage        `json:"raw_null"`
+		Counts   map[mockTextStatus]int `json:"counts"`
+	}
+
+	// Round-trip through OkJson -> Parse (including tri-state null, json.RawMessage null, and TextUnmarshaler map key).
+	orig := payload{
+		Status:   1,
+		Statuses: []mockTextStatus{1, 1},
+		Enabled:  1,
+		Flags:    []mockJSONFlag{1, 2},
+		Tri:      3,
+		Tris:     []mockTriBool{1, 3, 2},
+		RawNull:  json.RawMessage("null"),
+		Counts:   map[mockTextStatus]int{1: 42},
+	}
+	w := httptest.NewRecorder()
+	OkJson(w, orig)
+
+	r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(w.Body.Bytes()))
+	r.Header.Set(ContentType, JsonContentType)
+	var decoded payload
+	assert.NoError(t, Parse(r, &decoded))
+	assert.Equal(t, orig, decoded)
+
+	// Invalid integer for non-struct json.Unmarshaler must be rejected.
+	badReq := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"enabled":7}`))
+	badReq.Header.Set(ContentType, JsonContentType)
+	var toggle struct {
+		Enabled mockJSONFlag `json:"enabled"`
+	}
+	assert.Error(t, Parse(badReq, &toggle))
+	assert.Equal(t, mockJSONFlag(0), toggle.Enabled)
+
+	// Empty body on top-level named slice json.Unmarshaler must fail, not invoke UnmarshalJSON("null").
+	emptyReq := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	var topRaw json.RawMessage
+	assert.Error(t, Parse(emptyReq, &topRaw))
+}
+
 func TestParseJsonStringRequest(t *testing.T) {
 	type GoodsInfo struct {
 		Sku int64 `json:"sku,optional"`

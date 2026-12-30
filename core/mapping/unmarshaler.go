@@ -24,15 +24,25 @@ const (
 	numberTypeString = "number"
 )
 
+type customUnmarshalerKind uint8
+
+const (
+	customUnmarshalerNone customUnmarshalerKind = iota
+	customUnmarshalerJson
+	customUnmarshalerText
+)
+
 var (
-	keyUnmarshaler   = NewUnmarshaler(defaultKeyName)
-	durationType     = reflect.TypeOf(time.Duration(0))
-	cacheKeys        = make(map[string][]string)
-	cacheKeysLock    sync.Mutex
-	defaultCache     = make(map[sliceDefaultKey]any)
-	defaultCacheLock sync.Mutex
-	emptyMap         = map[string]any{}
-	emptyValue       = reflect.ValueOf(lang.Placeholder)
+	keyUnmarshaler      = NewUnmarshaler(defaultKeyName)
+	durationType        = reflect.TypeOf(time.Duration(0))
+	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+	cacheKeys           = make(map[string][]string)
+	cacheKeysLock       sync.Mutex
+	defaultCache        = make(map[sliceDefaultKey]any)
+	defaultCacheLock    sync.Mutex
+	emptyMap            = map[string]any{}
+	emptyValue          = reflect.ValueOf(lang.Placeholder)
 )
 
 type (
@@ -195,15 +205,31 @@ func (u *Unmarshaler) fillSlice(fieldType reflect.Type, value reflect.Value,
 
 	var valid bool
 	conv := reflect.MakeSlice(Deref(fieldType), refValue.Len(), refValue.Cap())
+	customKind := u.resolveCustomUnmarshaler(baseType)
 
 	for i := 0; i < refValue.Len(); i++ {
 		ithValue := refValue.Index(i).Interface()
 		if ithValue == nil {
+			if customKind == customUnmarshalerJson && baseType.Kind() != reflect.Ptr {
+				valid = true
+				if err := u.unmarshalJsonValue(conv.Index(i), nil); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 
 		valid = true
 		sliceFullName := fmt.Sprintf("%s[%d]", fullName, i)
+
+		if customKind != customUnmarshalerNone {
+			if ok, err := u.unmarshalWithCustomKind(customKind, conv.Index(i), ithValue); ok {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+		}
 
 		switch dereffedBaseKind {
 		case reflect.Struct:
@@ -247,8 +273,25 @@ func (u *Unmarshaler) fillSliceFromString(fieldType reflect.Type, value reflect.
 	baseFieldType := Deref(fieldType).Elem()
 	baseFieldKind := Deref(baseFieldType).Kind()
 	conv := reflect.MakeSlice(Deref(fieldType), len(slice), cap(slice))
+	customKind := u.resolveCustomUnmarshaler(baseFieldType)
 
 	for i := 0; i < len(slice); i++ {
+		if slice[i] == nil {
+			if customKind == customUnmarshalerJson && baseFieldType.Kind() != reflect.Ptr {
+				if err := u.unmarshalJsonValue(conv.Index(i), nil); err != nil {
+					return err
+				}
+				continue
+			}
+		} else if customKind != customUnmarshalerNone {
+			if ok, err := u.unmarshalWithCustomKind(customKind, conv.Index(i), slice[i]); ok {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+		}
+
 		if err := u.fillSliceValue(conv, i, baseFieldKind, slice[i], fullName); err != nil {
 			return err
 		}
@@ -388,8 +431,12 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 		return reflect.ValueOf(mapValue), nil
 	}
 
+	var decodeTextKey bool
 	if keyType != valueType.Key() {
-		return emptyValue, errTypeMismatch
+		if valueType.Key().Kind() != reflect.String || !implementsTextUnmarshaler(keyType) {
+			return emptyValue, errTypeMismatch
+		}
+		decodeTextKey = true
 	}
 
 	refValue := reflect.ValueOf(mapValue)
@@ -397,10 +444,42 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 	dereffedElemType := Deref(elemType)
 	dereffedElemKind := dereffedElemType.Kind()
 
+	customKind := u.resolveCustomUnmarshaler(elemType)
+
 	for _, key := range refValue.MapKeys() {
+		targetKey := key
+		if decodeTextKey {
+			targetKey = reflect.New(keyType).Elem()
+			if _, err := unmarshalTextValue(targetKey, key.String()); err != nil {
+				return emptyValue, err
+			}
+		}
+
 		keythValue := refValue.MapIndex(key)
 		keythData := keythValue.Interface()
 		mapFullName := fmt.Sprintf("%s[%s]", fullName, key.String())
+
+		if keythData == nil {
+			if customKind == customUnmarshalerJson && elemType.Kind() != reflect.Ptr {
+				elem := reflect.New(elemType).Elem()
+				if err := u.unmarshalJsonValue(elem, nil); err != nil {
+					return emptyValue, err
+				}
+
+				targetValue.SetMapIndex(targetKey, elem)
+				continue
+			}
+		} else if customKind != customUnmarshalerNone {
+			elem := reflect.New(elemType).Elem()
+			if ok, err := u.unmarshalWithCustomKind(customKind, elem, keythData); ok {
+				if err != nil {
+					return emptyValue, err
+				}
+
+				targetValue.SetMapIndex(targetKey, elem)
+				continue
+			}
+		}
 
 		switch dereffedElemKind {
 		case reflect.Slice:
@@ -409,7 +488,7 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 				return emptyValue, err
 			}
 
-			targetValue.SetMapIndex(key, target.Elem())
+			targetValue.SetMapIndex(targetKey, target.Elem())
 		case reflect.Struct:
 			keythMap, ok := keythData.(map[string]any)
 			if !ok {
@@ -421,7 +500,7 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 				return emptyValue, err
 			}
 
-			SetMapIndexValue(elemType, targetValue, key, target.Elem())
+			SetMapIndexValue(elemType, targetValue, targetKey, target.Elem())
 		case reflect.Map:
 			keythMap, ok := keythData.(map[string]any)
 			if !ok {
@@ -433,7 +512,7 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 				return emptyValue, err
 			}
 
-			targetValue.SetMapIndex(key, innerValue)
+			targetValue.SetMapIndex(targetKey, innerValue)
 		default:
 			val := keythValue
 			switch v := keythData.(type) {
@@ -456,20 +535,50 @@ func (u *Unmarshaler) generateMap(keyType, elemType reflect.Type, mapValue any,
 				return emptyValue, errTypeMismatch
 			}
 
-			SetMapIndexValue(elemType, targetValue, key, val)
+			SetMapIndexValue(elemType, targetValue, targetKey, val)
 		}
 	}
 
 	return targetValue, nil
 }
 
-func (u *Unmarshaler) implementsUnmarshaler(t reflect.Type) bool {
+// implementsDirectJsonUnmarshaler reports whether t itself (without dereferencing)
+// implements json.Unmarshaler under the "json" tag. Used by the legacy struct string
+// unmarshaler path to preserve historical pointer-field behavior.
+func (u *Unmarshaler) implementsDirectJsonUnmarshaler(t reflect.Type) bool {
 	switch u.key {
 	case jsonTagKey:
-		return t.Implements(reflect.TypeFor[json.Unmarshaler]())
+		return t.Implements(jsonUnmarshalerType)
 	default:
 		return false
 	}
+}
+
+// implementsNonStructJsonUnmarshaler reports whether the dereferenced non-struct type of t
+// implements json.Unmarshaler on its pointer receiver under the "json" tag. Struct types
+// are excluded so embedded json.Unmarshaler fields (such as time.Time or *time.Time) keep
+// going through normal struct unmarshaling instead of invoking promoted UnmarshalJSON.
+func (u *Unmarshaler) implementsNonStructJsonUnmarshaler(t reflect.Type) bool {
+	derefed := Deref(t)
+	if derefed.Kind() == reflect.Struct {
+		return false
+	}
+
+	return u.implementsDirectJsonUnmarshaler(reflect.PointerTo(derefed))
+}
+
+func implementsTextUnmarshaler(t reflect.Type) bool {
+	return reflect.PointerTo(Deref(t)).Implements(textUnmarshalerType)
+}
+
+func (u *Unmarshaler) resolveCustomUnmarshaler(t reflect.Type) customUnmarshalerKind {
+	if u.implementsNonStructJsonUnmarshaler(t) {
+		return customUnmarshalerJson
+	}
+	if implementsTextUnmarshaler(t) {
+		return customUnmarshalerText
+	}
+	return customUnmarshalerNone
 }
 
 func (u *Unmarshaler) parseOptionsWithContext(field reflect.StructField, m Valuer, fullName string) (
@@ -670,7 +779,7 @@ func (u *Unmarshaler) processFieldNotFromString(fieldType reflect.Type, value re
 		}
 
 		return fillDurationValue(fieldType, value, v)
-	case valueKind == reflect.String && typeKind == reflect.Struct && u.implementsUnmarshaler(fieldType):
+	case valueKind == reflect.String && typeKind == reflect.Struct && u.implementsDirectJsonUnmarshaler(fieldType):
 		v, err := convertToString(mapValue, fullName)
 		if err != nil {
 			return err
@@ -730,12 +839,8 @@ func (u *Unmarshaler) processFieldPrimitiveWithJSONNumber(fieldType reflect.Type
 			return err
 		}
 
-		// if the value is a pointer, we need to check overflow with the pointer's value.
-		derefedValue := value
-		for derefedValue.Type().Kind() == reflect.Ptr {
-			derefedValue = derefedValue.Elem()
-		}
-		if derefedValue.CanFloat() && derefedValue.OverflowFloat(fValue) {
+		// target has the dereferenced float32 type, avoiding dereferencing nil nested pointers on value.
+		if target.OverflowFloat(fValue) {
 			return fmt.Errorf("parsing %q as float32: value out of range", v.String())
 		}
 
@@ -773,38 +878,69 @@ func (u *Unmarshaler) processFieldStruct(fieldType reflect.Type, value reflect.V
 	return nil
 }
 
-func (u *Unmarshaler) processFieldTextUnmarshaler(fieldType reflect.Type, value reflect.Value,
-	mapValue any) (bool, error) {
-	var tval encoding.TextUnmarshaler
-	var ok bool
-
-	if fieldType.Kind() == reflect.Ptr {
-		if value.Elem().Kind() == reflect.Ptr {
-			target := reflect.New(Deref(fieldType))
-			SetValue(fieldType.Elem(), value, target)
-			tval, ok = reflect.TypeAssert[encoding.TextUnmarshaler](target)
-		} else {
-			tval, ok = reflect.TypeAssert[encoding.TextUnmarshaler](value)
-		}
-	} else {
-		tval, ok = reflect.TypeAssert[encoding.TextUnmarshaler](value.Addr())
+func (u *Unmarshaler) unmarshalWithCustomKind(kind customUnmarshalerKind,
+	value reflect.Value, mapValue any) (bool, error) {
+	switch kind {
+	case customUnmarshalerJson:
+		return true, u.unmarshalJsonValue(value, mapValue)
+	case customUnmarshalerText:
+		return unmarshalTextValue(value, mapValue)
+	default:
+		return false, nil
 	}
-	if ok {
-		switch mv := mapValue.(type) {
-		case string:
-			return true, tval.UnmarshalText([]byte(mv))
-		case []byte:
-			return true, tval.UnmarshalText(mv)
-		}
+}
+
+func (u *Unmarshaler) unmarshalJsonValue(value reflect.Value, mapValue any) error {
+	data, err := jsonx.Marshal(mapValue)
+	if err != nil {
+		return err
 	}
 
-	return false, nil
+	targetType := value.Type()
+	target := reflect.New(Deref(targetType))
+	unmarshaler, _ := reflect.TypeAssert[json.Unmarshaler](target)
+	if err := unmarshaler.UnmarshalJSON(data); err != nil {
+		return err
+	}
+
+	SetValue(targetType, value, target.Elem())
+	return nil
+}
+
+func unmarshalTextValue(value reflect.Value, mapValue any) (bool, error) {
+	var data []byte
+	switch mv := mapValue.(type) {
+	case string:
+		data = []byte(mv)
+	case []byte:
+		data = mv
+	default:
+		return false, nil
+	}
+
+	targetType := value.Type()
+	target := reflect.New(Deref(targetType))
+	unmarshaler, _ := reflect.TypeAssert[encoding.TextUnmarshaler](target)
+	if err := unmarshaler.UnmarshalText(data); err != nil {
+		return true, err
+	}
+
+	SetValue(targetType, value, target.Elem())
+	return true, nil
 }
 
 func (u *Unmarshaler) processFieldWithEnvValue(fieldType reflect.Type, value reflect.Value,
 	envVal string, opts *fieldOptionsWithContext, fullName string) error {
 	if err := validateValueInOptions(envVal, opts.options()); err != nil {
 		return err
+	}
+
+	if implementsTextUnmarshaler(value.Type()) {
+		if _, err := unmarshalTextValue(value, envVal); err != nil {
+			return fmt.Errorf("unmarshal field %q with environment variable, %w", fullName, err)
+		}
+
+		return nil
 	}
 
 	derefType := Deref(fieldType)
@@ -897,6 +1033,9 @@ func (u *Unmarshaler) processNamedFieldWithValue(fieldType reflect.Type, value r
 	vp valueWithParent, key string, opts *fieldOptionsWithContext, fullName string) error {
 	mapValue := vp.value
 	if mapValue == nil {
+		if value.CanSet() && value.Kind() != reflect.Ptr && u.implementsNonStructJsonUnmarshaler(value.Type()) {
+			return u.unmarshalJsonValue(value, nil)
+		}
 		if opts.optional() {
 			return nil
 		}
@@ -908,11 +1047,12 @@ func (u *Unmarshaler) processNamedFieldWithValue(fieldType reflect.Type, value r
 		return fmt.Errorf("field %q is not settable", key)
 	}
 
-	maybeNewValue(fieldType, value)
-
-	if yes, err := u.processFieldTextUnmarshaler(fieldType, value, mapValue); yes {
+	customKind := u.resolveCustomUnmarshaler(value.Type())
+	if ok, err := u.unmarshalWithCustomKind(customKind, value, mapValue); ok {
 		return err
 	}
+
+	maybeNewValue(fieldType, value)
 
 	fieldKind := Deref(fieldType).Kind()
 	switch fieldKind {
@@ -978,6 +1118,11 @@ func (u *Unmarshaler) processNamedFieldWithoutValue(fieldType reflect.Type, valu
 			return fillDurationValue(fieldType, value, defaultValue)
 		}
 
+		if implementsTextUnmarshaler(value.Type()) {
+			_, err := unmarshalTextValue(value, defaultValue)
+			return err
+		}
+
 		switch fieldKind {
 		case reflect.Array, reflect.Slice:
 			return u.fillSliceWithDefault(derefedType, value, defaultValue, fullName)
@@ -1032,7 +1177,24 @@ func (u *Unmarshaler) unmarshal(i, v any, fullName string) error {
 		return errValueNotSettable
 	}
 
+	rv := reflect.ValueOf(v)
 	elemType := Deref(valueType)
+	if !rv.IsNil() && !isNilMap(i) {
+		targetVal := rv.Elem()
+		customKind := u.resolveCustomUnmarshaler(targetVal.Type())
+		if i == nil {
+			if customKind == customUnmarshalerJson {
+				if targetVal.Kind() == reflect.Ptr {
+					targetVal.SetZero()
+					return nil
+				}
+				return u.unmarshalJsonValue(targetVal, nil)
+			}
+		} else if ok, err := u.unmarshalWithCustomKind(customKind, targetVal, i); ok {
+			return err
+		}
+	}
+
 	switch iv := i.(type) {
 	case map[string]any:
 		if elemType.Kind() != reflect.Struct {
@@ -1045,10 +1207,15 @@ func (u *Unmarshaler) unmarshal(i, v any, fullName string) error {
 			return errTypeMismatch
 		}
 
-		return u.fillSlice(elemType, reflect.ValueOf(v).Elem(), iv, fullName)
+		return u.fillSlice(elemType, rv.Elem(), iv, fullName)
 	default:
 		return errUnsupportedType
 	}
+}
+
+func isNilMap(i any) bool {
+	m, ok := i.(map[string]any)
+	return ok && m == nil
 }
 
 func (u *Unmarshaler) unmarshalValuer(m Valuer, v any, fullName string) error {
