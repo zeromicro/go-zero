@@ -2,6 +2,7 @@ package limit
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -93,4 +94,46 @@ func TestTokenLimit_TakeBurst(t *testing.T) {
 	}
 
 	assert.True(t, allowed >= burst)
+}
+
+func TestTokenLimit_InvalidConfig(t *testing.T) {
+	for _, tc := range []struct{ rate, burst int }{{-1, 1}, {1, 0}, {1, -1}, {0, 1}} {
+		t.Run(fmt.Sprintf("%d/%d", tc.rate, tc.burst), func(t *testing.T) {
+			l := NewTokenLimiter(tc.rate, tc.burst, nil, "invalid")
+			atomic.StoreUint32(&l.redisAlive, 0)
+			assert.False(t, l.Allow())
+			atomic.StoreUint32(&l.redisAlive, 1)
+			assert.False(t, l.AllowCtx(context.Background()))
+		})
+	}
+}
+
+func TestTokenLimit_HighRateRescue(t *testing.T) {
+	l := NewTokenLimiter(2_000_000_000, 2, nil, "high")
+	atomic.StoreUint32(&l.redisAlive, 0)
+	now := time.Unix(100, 0)
+	assert.True(t, l.AllowN(now, 2))
+	assert.False(t, l.AllowN(now, 1))
+}
+
+func TestTokenLimit_SmallBurst(t *testing.T) {
+	s := miniredis.RunT(t)
+	l := NewTokenLimiter(3, 1, redis.New(s.Addr()), "small")
+	now := time.Unix(100, 0)
+	assert.True(t, l.AllowN(now, 1))
+	assert.True(t, s.Exists(l.tokenKey))
+	assert.False(t, l.AllowN(now, 1))
+	assert.True(t, l.AllowN(now.Add(time.Second), 1))
+}
+
+func TestTokenLimit_NegativeRequest(t *testing.T) {
+	store := redistest.CreateRedis(t)
+	for _, alive := range []uint32{0, 1} {
+		l := NewTokenLimiter(1, 1, store, "negative")
+		atomic.StoreUint32(&l.redisAlive, alive)
+		now := time.Unix(100, 0)
+		assert.True(t, l.AllowN(now, 1))
+		assert.False(t, l.AllowN(now, -1))
+		assert.False(t, l.AllowN(now, 1))
+	}
 }
