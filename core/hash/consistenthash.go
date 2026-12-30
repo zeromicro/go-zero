@@ -28,6 +28,7 @@ type (
 		keys     []uint64
 		ring     map[uint64][]any
 		nodes    map[string]lang.PlaceholderType
+		counts   map[string]int
 		lock     sync.RWMutex
 	}
 )
@@ -52,6 +53,7 @@ func NewCustomConsistentHash(replicas int, fn Func) *ConsistentHash {
 		replicas: replicas,
 		ring:     make(map[uint64][]any),
 		nodes:    make(map[string]lang.PlaceholderType),
+		counts:   make(map[string]int),
 	}
 }
 
@@ -65,8 +67,6 @@ func (h *ConsistentHash) Add(node any) {
 // replicas will be truncated to h.replicas if it's larger than h.replicas,
 // the later call will overwrite the replicas of the former calls.
 func (h *ConsistentHash) AddWithReplicas(node any, replicas int) {
-	h.Remove(node)
-
 	if replicas > h.replicas {
 		replicas = h.replicas
 	}
@@ -74,7 +74,9 @@ func (h *ConsistentHash) AddWithReplicas(node any, replicas int) {
 	nodeRepr := repr(node)
 	h.lock.Lock()
 	defer h.lock.Unlock()
+	h.removeNodeLocked(nodeRepr)
 	h.addNode(nodeRepr)
+	h.counts[nodeRepr] = replicas
 
 	for i := 0; i < replicas; i++ {
 		hash := h.hashFunc([]byte(nodeRepr + strconv.Itoa(i)))
@@ -129,12 +131,16 @@ func (h *ConsistentHash) Remove(node any) {
 
 	h.lock.Lock()
 	defer h.lock.Unlock()
+	h.removeNodeLocked(nodeRepr)
+}
 
+func (h *ConsistentHash) removeNodeLocked(nodeRepr string) {
 	if !h.containsNode(nodeRepr) {
 		return
 	}
 
-	for i := 0; i < h.replicas; i++ {
+	replicas := h.counts[nodeRepr]
+	for i := 0; i < replicas; i++ {
 		hash := h.hashFunc([]byte(nodeRepr + strconv.Itoa(i)))
 		index := sort.Search(len(h.keys), func(i int) bool {
 			return h.keys[i] >= hash
@@ -146,6 +152,7 @@ func (h *ConsistentHash) Remove(node any) {
 	}
 
 	h.removeNode(nodeRepr)
+	delete(h.counts, nodeRepr)
 }
 
 func (h *ConsistentHash) removeRingNode(hash uint64, nodeRepr string) {
