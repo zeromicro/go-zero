@@ -654,3 +654,50 @@ func BenchmarkMapReduce(b *testing.B) {
 		}, mapper, reducer)
 	}
 }
+
+func TestMapReduceCancelDuringWrite(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	ready := make(chan struct{})
+	value, err := MapReduce(func(source chan<- int) {
+		source <- 1
+	}, func(item int, writer Writer[int], cancel func(error)) {
+		<-ready
+		cancel(errDummy)
+	}, func(pipe <-chan int, writer Writer[int], cancel func(error)) {
+		close(ready)
+		writer.Write(1)
+	})
+	assert.ErrorIs(t, err, errDummy)
+	assert.Zero(t, value)
+}
+
+func TestMapReducePanicAfterCancel(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	release := make(chan struct{})
+	err := MapReduceVoid(func(source chan<- int) {
+		source <- 1
+	}, func(item int, writer Writer[int], cancel func(error)) {
+		cancel(errDummy)
+		<-release
+		panic("late panic")
+	}, func(pipe <-chan int, cancel func(error)) {
+		drain(pipe)
+	})
+	close(release)
+	assert.ErrorIs(t, err, errDummy)
+}
+
+func TestMapReducePanicAfterWrite(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	assert.Panics(t, func() {
+		MapReduce(func(source chan<- int) {
+		}, func(item int, writer Writer[int], cancel func(error)) {
+		}, func(pipe <-chan int, writer Writer[int], cancel func(error)) {
+			writer.Write(1)
+			panic("after write")
+		})
+	})
+}
