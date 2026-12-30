@@ -3,14 +3,17 @@ package builder
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
 const dbTag = "db"
 
-// RawFieldNames converts golang struct field into slice string.
+// RawFieldNames converts a Go struct's exported fields into SQL column names,
+// recursively expanding untagged anonymous embedded structs (both value and
+// pointer types), skipping unexported fields and fields tagged with `db:"-"`.
+// When postgreSql is true, column names are returned without backticks.
 func RawFieldNames(in any, postgreSql ...bool) []string {
-	out := make([]string, 0)
 	v := reflect.ValueOf(in)
 	if v.Kind() == reflect.Ptr {
 		v = v.Elem()
@@ -27,39 +30,51 @@ func RawFieldNames(in any, postgreSql ...bool) []string {
 	}
 
 	typ := v.Type()
-	for i := 0; i < v.NumField(); i++ {
+	out := make([]string, 0, typ.NumField())
+	return appendRawFieldNames(out, typ, pg, nil)
+}
+
+func appendRawFieldNames(out []string, typ reflect.Type, pg bool, parents []reflect.Type) []string {
+	if slices.Contains(parents, typ) {
+		return out
+	}
+
+	for i := 0; i < typ.NumField(); i++ {
 		// gets us a StructField
 		fi := typ.Field(i)
-		tagv := fi.Tag.Get(dbTag)
-		switch tagv {
-		case "-":
+		// get tag name with the tag option, e.g.:
+		// `db:"id"`
+		// `db:"id,type=char,length=16"`
+		// `db:",type=char,length=16"`
+		// `db:"-,type=char,length=16"`
+		tagv, _, _ := strings.Cut(fi.Tag.Get(dbTag), ",")
+		tagv = strings.TrimSpace(tagv)
+		if tagv == "-" {
 			continue
-		case "":
-			if pg {
-				out = append(out, fi.Name)
-			} else {
-				out = append(out, fmt.Sprintf("`%s`", fi.Name))
+		}
+
+		if fi.Anonymous && len(tagv) == 0 {
+			ft := fi.Type
+			if ft.Kind() == reflect.Ptr {
+				ft = ft.Elem()
 			}
-		default:
-			// get tag name with the tag option, e.g.:
-			// `db:"id"`
-			// `db:"id,type=char,length=16"`
-			// `db:",type=char,length=16"`
-			// `db:"-,type=char,length=16"`
-			if name, _, ok := strings.Cut(tagv, ","); ok {
-				tagv = strings.TrimSpace(name)
-			}
-			if tagv == "-" {
+			if ft.Kind() == reflect.Struct {
+				out = appendRawFieldNames(out, ft, pg, append(parents, typ))
 				continue
 			}
-			if len(tagv) == 0 {
-				tagv = fi.Name
-			}
-			if pg {
-				out = append(out, tagv)
-			} else {
-				out = append(out, fmt.Sprintf("`%s`", tagv))
-			}
+		}
+
+		if !fi.IsExported() {
+			continue
+		}
+
+		if len(tagv) == 0 {
+			tagv = fi.Name
+		}
+		if pg {
+			out = append(out, tagv)
+		} else {
+			out = append(out, fmt.Sprintf("`%s`", tagv))
 		}
 	}
 
