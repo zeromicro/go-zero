@@ -225,7 +225,7 @@ func TestRawFieldNamesEmbeddedAndUnexported(t *testing.T) {
 			in: &struct {
 				*BaseModel
 				Name string `db:"name"`
-			}{BaseModel: &BaseModel{}},
+			}{BaseModel: &BaseModel{secret: "private"}},
 			want: []string{"`id`", "`created_at`", "`name`"},
 		},
 		{
@@ -276,7 +276,7 @@ func TestRawFieldNamesEmbeddedAndUnexported(t *testing.T) {
 			in: &struct {
 				unexportedBase
 				Name string `db:"name"`
-			}{},
+			}{unexportedBase: unexportedBase{hidden: "private"}},
 			want: []string{"`id`", "`name`"},
 		},
 		{
@@ -340,7 +340,7 @@ func TestRawFieldNamesEmbeddedAndUnexported(t *testing.T) {
 		},
 		{
 			name: "self-referential embedded pointer terminates",
-			in:   &cycleNode{},
+			in:   &cycleNode{cycleNode: &cycleNode{}},
 			want: []string{"`id`"},
 		},
 		{

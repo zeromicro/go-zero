@@ -99,3 +99,48 @@ func TestMixedColumnsPostgres(t *testing.T) {
 		require.Equal(t, Row{ID: 1, Name: "Alice"}, row)
 	})
 }
+
+func TestQueryRowsPartialRepeatedColumns(t *testing.T) {
+	type Base struct {
+		ID int `db:"id"`
+	}
+	type Row struct {
+		*Base
+		ID   int `db:"id"`
+		Name string
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		conn := NewSqlConnFromDB(db)
+		mock.ExpectQuery("select id,name,id").WillReturnRows(sqlmock.NewRows([]string{"id", "name", "id"}).
+			AddRow(1, "Alice", 2).AddRow(3, "Bob", 4))
+		var rows []Row
+		require.NoError(t, conn.QueryRowsPartial(&rows, "select id,name,id"))
+		require.Equal(t, []Row{{Base: &Base{ID: 1}, ID: 2, Name: "Alice"}, {Base: &Base{ID: 3}, ID: 4, Name: "Bob"}}, rows)
+
+		// A narrower projection of the cached type keeps last-field precedence.
+		mock.ExpectQuery("select id").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(5))
+		var dst Row
+		require.NoError(t, conn.QueryRowPartial(&dst, "select id"))
+		require.Equal(t, Row{Base: &Base{}, ID: 5}, dst)
+	})
+}
+
+func TestQueryRowRecursiveEmbedding(t *testing.T) {
+	type Recursive struct {
+		*Recursive
+		ID int `db:"id"`
+	}
+	type Ignored struct {
+		*Ignored `db:"-"`
+		ID       int `db:"id"`
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		conn := NewSqlConnFromDB(db)
+		mock.ExpectQuery("select id").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+		require.ErrorIs(t, conn.QueryRow(&Recursive{}, "select id"), ErrUnsupportedValueType)
+		mock.ExpectQuery("select id").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(2))
+		var dst Ignored
+		require.NoError(t, conn.QueryRow(&dst, "select id"))
+		require.Equal(t, Ignored{ID: 2}, dst)
+	})
+}
