@@ -155,6 +155,23 @@ func TestRetryWithWithIgnoreErrors(t *testing.T) {
 }
 
 func TestRetryCtx(t *testing.T) {
+	t.Run("does not call fn when context is already canceled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			var calls int
+			err := DoWithRetryCtx(ctx, func(context.Context, int) error {
+				calls++
+				return nil
+			})
+
+			synctest.Wait()
+			assert.Zero(t, calls)
+			assert.ErrorIs(t, err, context.Canceled)
+		})
+	})
+
 	t.Run("with timeout", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			assert.NotNil(t, DoWithRetryCtx(context.Background(), func(ctx context.Context, retryCount int) error {
