@@ -29,7 +29,7 @@ type (
 
 		// Allow checks if the request is allowed.
 		// If allowed, a promise will be returned,
-		// otherwise ErrServiceUnavailable will be returned as the error.
+		// otherwise it returns nil and ErrServiceUnavailable.
 		// The caller needs to call promise.Accept() on success,
 		// or call promise.Reject() on failure.
 		Allow() (Promise, error)
@@ -222,10 +222,14 @@ func newLoggedThrottle(name string, t internalThrottle) loggedThrottle {
 
 func (lt loggedThrottle) allow() (Promise, error) {
 	promise, err := lt.internalThrottle.allow()
+	if err != nil {
+		return nil, lt.logError(err)
+	}
+
 	return promiseWithReason{
 		promise: promise,
 		errWin:  lt.errWin,
-	}, lt.logError(err)
+	}, nil
 }
 
 func (lt loggedThrottle) doReq(req func() error, fallback Fallback, acceptable Acceptable) error {
