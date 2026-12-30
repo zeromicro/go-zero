@@ -355,7 +355,7 @@ func (u *Unmarshaler) fillStructElement(baseType reflect.Type, target reflect.Va
 }
 
 func (u *Unmarshaler) fillUnmarshalerStruct(fieldType reflect.Type,
-	value reflect.Value, targetValue string) error {
+	value reflect.Value, data []byte) error {
 	if !value.CanSet() {
 		return errValueNotSettable
 	}
@@ -369,14 +369,14 @@ func (u *Unmarshaler) fillUnmarshalerStruct(fieldType reflect.Type,
 			return errUnsupportedType
 		}
 
-		if err := unmarshaler.UnmarshalJSON([]byte(targetValue)); err != nil {
+		if err := unmarshaler.UnmarshalJSON(data); err != nil {
 			return err
 		}
 	default:
 		return errUnsupportedType
 	}
 
-	value.Set(target)
+	SetValue(fieldType, value, target.Elem())
 	return nil
 }
 
@@ -671,12 +671,22 @@ func (u *Unmarshaler) processFieldNotFromString(fieldType reflect.Type, value re
 
 		return fillDurationValue(fieldType, value, v)
 	case valueKind == reflect.String && typeKind == reflect.Struct && u.implementsUnmarshaler(fieldType):
+		// Preserve the unquoted string passed to existing pointer fields.
 		v, err := convertToString(mapValue, fullName)
 		if err != nil {
 			return err
 		}
 
-		return u.fillUnmarshalerStruct(fieldType, value, v)
+		return u.fillUnmarshalerStruct(fieldType, value, []byte(v))
+	case typeKind == reflect.Struct && (valueKind == reflect.String || valueKind == reflect.Slice) &&
+		u.implementsUnmarshaler(reflect.PointerTo(derefedFieldType)):
+		// Restore the JSON representation after decoding the request into a map.
+		data, err := jsonx.Marshal(mapValue)
+		if err != nil {
+			return err
+		}
+
+		return u.fillUnmarshalerStruct(fieldType, value, data)
 	default:
 		return u.processFieldPrimitive(fieldType, value, mapValue, opts, fullName)
 	}

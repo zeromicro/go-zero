@@ -6290,6 +6290,13 @@ func TestUnmarshal_Unmarshaler(t *testing.T) {
 		assert.Error(t, UnmarshalJsonBytes([]byte(body), &v))
 	})
 
+	t.Run("value field returns custom error", func(t *testing.T) {
+		var v struct {
+			Foo mockUnmarshalerWithError `json:"name"`
+		}
+		assert.EqualError(t, UnmarshalJsonBytes([]byte(`{"name":"hello"}`), &v), "foo")
+	})
+
 	t.Run("not json unmarshaler", func(t *testing.T) {
 		v := struct {
 			Foo *struct {
