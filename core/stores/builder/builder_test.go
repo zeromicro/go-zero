@@ -404,7 +404,7 @@ func TestRawFieldNamesEmbeddedScalars(t *testing.T) {
 		*ValueOnly
 	}
 	type Model struct {
-		ID int
+		ID int `db:"ID"`
 		sql.NullString
 	}
 
@@ -423,4 +423,41 @@ func TestRawFieldNamesEmbeddedScalarWrapper(t *testing.T) {
 
 	assert.Equal(t, []string{"Nickname"}, RawFieldNames(struct{ Nickname }{}, true))
 	assert.Equal(t, []string{"nickname"}, RawFieldNames(struct{ Tagged }{}, true))
+}
+
+type Code struct {
+	sql.NullString
+	Prefix string
+}
+
+func (c Code) Value() (driver.Value, error) { return c.Prefix + c.String, nil }
+func (c *Code) Scan(v any) error            { return c.NullString.Scan(v) }
+
+func TestRawFieldNamesPromotedMethods(t *testing.T) {
+	type Model struct {
+		ID             int `db:"id"`
+		sql.NullString `db:"nickname"`
+	}
+	type Wrapper struct{ *Model }
+	type Row struct {
+		Wrapper
+		Code
+	}
+	assert.Equal(t, []string{"id", "nickname", "Code"}, RawFieldNames(Row{}, true))
+}
+
+// Without named db columns an embedded Scanner or Valuer is a single
+// column, even if the methods are promoted or a child is ignored.
+func TestRawFieldNamesUntaggedScalarModel(t *testing.T) {
+	type Model struct {
+		ID int
+		sql.NullString
+	}
+	type Recursive struct {
+		*Recursive
+		sql.NullString
+		Metadata string `db:"-"`
+	}
+	assert.Equal(t, []string{"Model"}, RawFieldNames(struct{ Model }{}, true))
+	assert.Equal(t, []string{"Recursive"}, RawFieldNames(struct{ Recursive }{}, true))
 }
