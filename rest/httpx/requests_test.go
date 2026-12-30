@@ -145,6 +145,25 @@ func TestParseFormArray(t *testing.T) {
 		}
 	})
 
+	t.Run("pointer to slice", func(t *testing.T) {
+		var v struct {
+			Name    *[]string  `form:"name,optional"`
+			Age     *[]int     `form:"age,optional"`
+			Percent *[]float64 `form:"percent,optional"`
+		}
+
+		r, err := http.NewRequest(
+			http.MethodGet,
+			"/a?name=hello&name=world&age=18",
+			http.NoBody)
+		assert.NoError(t, err)
+		if assert.NoError(t, Parse(r, &v)) && assert.NotNil(t, v.Name) && assert.NotNil(t, v.Age) {
+			assert.Equal(t, []string{"hello", "world"}, *v.Name)
+			assert.Equal(t, []int{18}, *v.Age)
+			assert.Nil(t, v.Percent)
+		}
+	})
+
 	t.Run("slice with empty", func(t *testing.T) {
 		var v struct {
 			Name []string `form:"name,optional"`
