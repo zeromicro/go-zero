@@ -120,3 +120,78 @@ func BenchmarkStableRunner(b *testing.B) {
 		_, _ = runner.Get()
 	}
 }
+
+func TestStableRunnerHandlerPanic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runner := NewStableRunner(func(v int) int {
+			if v == 1 {
+				panic("handler failed")
+			}
+			return v
+		}, WithWorkers(1))
+
+		const count = 2 * factor
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			for i := range count {
+				assert.NoError(t, runner.Push(i))
+			}
+			runner.Wait()
+		}()
+
+		for i := range count {
+			v, err := runner.Get()
+			if i == 1 {
+				assert.ErrorIs(t, err, ErrHandlerPanic)
+				assert.Zero(t, v)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, i, v)
+			}
+		}
+		_, err := runner.Get()
+		assert.ErrorIs(t, err, ErrRunnerClosed)
+		<-finished
+	})
+}
+
+func TestStableRunnerWaitDuringPush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		runner := NewStableRunner(func(v int) int {
+			if v == 1 {
+				<-release
+			}
+			return v
+		}, WithWorkers(1))
+		assert.NoError(t, runner.Push(1))
+		go func() {
+			assert.NoError(t, runner.Push(2))
+		}()
+		synctest.Wait() // The second Push is waiting for the only worker.
+		finished := make(chan struct{})
+		go func() {
+			runner.Wait()
+			close(finished)
+		}()
+		close(release)
+		<-runner.done
+		synctest.Wait()
+		select {
+		case <-finished:
+			t.Fatal("Wait returned before results were consumed")
+		default:
+		}
+		for _, want := range []int{1, 2} {
+			v, err := runner.Get()
+			assert.NoError(t, err)
+			assert.Equal(t, want, v)
+		}
+		_, err := runner.Get()
+		assert.ErrorIs(t, err, ErrRunnerClosed)
+		<-finished
+		assert.ErrorIs(t, runner.Push(3), ErrRunnerClosed)
+		runner.Wait()
+	})
+}
