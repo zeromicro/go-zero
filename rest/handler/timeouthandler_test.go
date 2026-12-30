@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -532,4 +533,61 @@ func (m mockedResponseWriter) Write(bytes []byte) (int, error) {
 
 func (m mockedResponseWriter) WriteHeader(statusCode int) {
 	m.ResponseWriter.WriteHeader(statusCode)
+}
+
+type blockedFlushWriter struct {
+	*httptest.ResponseRecorder
+	cancel  context.CancelFunc
+	release chan struct{}
+}
+
+func (w *blockedFlushWriter) Flush() {
+	if w.cancel != nil {
+		w.cancel()
+	}
+	<-w.release
+}
+
+func (w *blockedFlushWriter) SetWriteDeadline(deadline time.Time) error {
+	if !deadline.IsZero() && !deadline.After(time.Now()) {
+		close(w.release)
+	}
+	return nil
+}
+
+func TestTimeoutInterruptsBlockedFlush(t *testing.T) {
+	for _, name := range []string{"deadline", "cancel"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				writer := &blockedFlushWriter{
+					ResponseRecorder: httptest.NewRecorder(),
+					release:          make(chan struct{}),
+				}
+				if name == "cancel" {
+					writer.cancel = cancel
+				}
+
+				handler := TimeoutHandler(time.Second)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = io.WriteString(w, "partial")
+					w.(http.Flusher).Flush()
+					_, err := io.WriteString(w, "late")
+					assert.ErrorIs(t, err, http.ErrHandlerTimeout)
+				}))
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+				start := time.Now()
+				handler.ServeHTTP(newDetailLoggedResponseWriter(
+					response.NewWithCodeResponseWriter(writer), new(bytes.Buffer)), req)
+				if name == "cancel" {
+					assert.Zero(t, time.Since(start))
+				} else {
+					assert.Equal(t, time.Second, time.Since(start))
+				}
+				assert.Equal(t, http.StatusPartialContent, writer.Code)
+				assert.Equal(t, "partial", writer.Body.String())
+			})
+		})
+	}
 }
