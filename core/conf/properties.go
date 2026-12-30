@@ -2,7 +2,6 @@ package conf
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,10 +55,12 @@ func LoadProperties(filename string, opts ...Option) (Properties, error) {
 		key := strings.TrimSpace(pair[0])
 		value := strings.TrimSpace(pair[1])
 		if opt.env {
-			raw[key] = os.ExpandEnv(value)
-		} else {
-			raw[key] = value
+			value, err = expandEnv(value)
+			if err != nil {
+				return nil, fmt.Errorf("property %q: %w", key, err)
+			}
 		}
+		raw[key] = value
 	}
 
 	return &mapBasedProperties{
