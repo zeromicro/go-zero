@@ -45,3 +45,40 @@ func TestTimeoutLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeoutLimitZeroCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limit := NewTimeoutLimit(0)
+		result := make(chan error, 1)
+		start := time.Now()
+		go func() {
+			result <- limit.Borrow(time.Second)
+		}()
+		synctest.Wait()
+
+		assert.ErrorIs(t, limit.Return(), ErrLimitReturn)
+		assert.ErrorIs(t, <-result, ErrTimeout)
+		assert.Equal(t, time.Second, time.Since(start))
+	})
+}
+
+func TestTimeoutLimitMultipleWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		limit := NewTimeoutLimit(1)
+		assert.True(t, limit.TryBorrow())
+
+		results := make(chan error, 2)
+		for range 2 {
+			go func() {
+				results <- limit.Borrow(time.Second)
+			}()
+		}
+		synctest.Wait()
+
+		assert.NoError(t, limit.Return())
+		assert.NoError(t, <-results)
+		assert.ErrorIs(t, <-results, ErrTimeout)
+		assert.NoError(t, limit.Return())
+		assert.ErrorIs(t, limit.Return(), ErrLimitReturn)
+	})
+}

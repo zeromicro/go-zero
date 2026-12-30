@@ -31,9 +31,15 @@ func (l TimeoutLimit) Borrow(timeout time.Duration) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
+	pool := l.limit.pool
+	if cap(pool) == 0 {
+		// Prevent an unmatched Return from receiving directly from a waiting borrower.
+		pool = nil
+	}
+
 	// Wait on the pool itself so a concurrent Return cannot be missed.
 	select {
-	case l.limit.pool <- lang.Placeholder:
+	case pool <- lang.Placeholder:
 		return nil
 	case <-timer.C:
 		return ErrTimeout
