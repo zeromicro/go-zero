@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
@@ -97,6 +98,55 @@ func TestTransactRollback(t *testing.T) {
 		})
 	assert.Equal(t, mockRollback, mock.status)
 	assert.NotNil(t, err)
+}
+
+func TestTransactCtxCancellation(t *testing.T) {
+	t.Run("before begin", func(t *testing.T) {
+		dbtest.RunTest(t, func(db *sql.DB, _ sqlmock.Sqlmock) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			conn := NewSqlConnFromDB(db).(*commonSqlConn)
+			conn.connProv = func(context.Context) (*sql.DB, error) {
+				cancel()
+				return db, nil
+			}
+
+			err := conn.TransactCtx(ctx, func(context.Context, Session) error {
+				t.Error("callback ran after cancellation")
+				return nil
+			})
+			assert.ErrorIs(t, err, context.Canceled)
+		})
+	})
+
+	callbackErr := errors.New("callback failed")
+	for _, test := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{name: "before commit", want: context.Canceled},
+		{name: "with callback error", err: callbackErr, want: callbackErr},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+				db.SetMaxOpenConns(1)
+				mock.ExpectBegin()
+				mock.ExpectRollback()
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				err := NewSqlConnFromDB(db).TransactCtx(ctx, func(context.Context, Session) error {
+					cancel()
+					assert.Eventually(t, func() bool {
+						return db.Stats().InUse == 0
+					}, time.Second, time.Millisecond, "connection still in use after cancellation")
+					return test.err
+				})
+				assert.ErrorIs(t, err, test.want)
+			})
+		})
+	}
 }
 
 func TestTxExceptions(t *testing.T) {

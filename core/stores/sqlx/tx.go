@@ -3,6 +3,7 @@ package sqlx
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/zeromicro/go-zero/core/breaker"
@@ -150,7 +151,7 @@ func (db *commonSqlConn) transact(ctx context.Context, fn func(context.Context, 
 		return err
 	}
 
-	tx, err := conn.Begin()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -160,18 +161,28 @@ func (db *commonSqlConn) transact(ctx context.Context, fn func(context.Context, 
 
 func runTransaction(ctx context.Context, tx trans, fn func(context.Context, Session) error) (err error) {
 	defer func() {
-		if p := recover(); p != nil {
-			if e := tx.Rollback(); e != nil {
-				err = fmt.Errorf("recover from %#v, rollback failed: %w", p, e)
+		p := recover()
+		if p == nil && err == nil {
+			err = tx.Commit()
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, sql.ErrTxDone) {
+				err = ctxErr
+			}
+			return
+		}
+
+		rollbackErr := tx.Rollback()
+		// database/sql may have already rolled back a canceled transaction.
+		if ctx.Err() != nil && errors.Is(rollbackErr, sql.ErrTxDone) {
+			rollbackErr = nil
+		}
+		if p != nil {
+			if rollbackErr != nil {
+				err = fmt.Errorf("recover from %#v, rollback failed: %w", p, rollbackErr)
 			} else {
 				err = fmt.Errorf("recover from %#v", p)
 			}
-		} else if err != nil {
-			if e := tx.Rollback(); e != nil {
-				err = fmt.Errorf("transaction failed: %s, rollback failed: %w", err, e)
-			}
-		} else {
-			err = tx.Commit()
+		} else if rollbackErr != nil {
+			err = fmt.Errorf("transaction failed: %s, rollback failed: %w", err, rollbackErr)
 		}
 	}()
 
