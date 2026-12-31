@@ -179,6 +179,7 @@ func TestStmt_query(t *testing.T) {
 }
 
 func TestSetSlowThreshold(t *testing.T) {
+	defer SetSlowThreshold(slowThreshold.Load())
 	assert.Equal(t, defaultSlowThreshold, slowThreshold.Load())
 	SetSlowThreshold(time.Second)
 	assert.Equal(t, time.Second, slowThreshold.Load())
