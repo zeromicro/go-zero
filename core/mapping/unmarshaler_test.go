@@ -6105,6 +6105,42 @@ func TestUnmarshalWithFromArray(t *testing.T) {
 		}
 	})
 
+	t.Run("pointer to array", func(t *testing.T) {
+		var v struct {
+			Value *[]string `key:"value"`
+		}
+		unmarshaler := NewUnmarshaler("key", WithFromArray())
+		if assert.NoError(t, unmarshaler.Unmarshal(map[string]any{
+			"value": []string{"foo", "bar"},
+		}, &v)) && assert.NotNil(t, v.Value) {
+			assert.Equal(t, []string{"foo", "bar"}, *v.Value)
+		}
+	})
+
+	t.Run("pointer to array with one value", func(t *testing.T) {
+		var v struct {
+			Value *[]int `key:"value"`
+		}
+		unmarshaler := NewUnmarshaler("key", WithStringValues(), WithFromArray())
+		if assert.NoError(t, unmarshaler.Unmarshal(map[string]any{
+			"value": []string{"1"},
+		}, &v)) && assert.NotNil(t, v.Value) {
+			assert.Equal(t, []int{1}, *v.Value)
+		}
+	})
+
+	t.Run("pointer to not array", func(t *testing.T) {
+		var v struct {
+			Value *string `key:"value"`
+		}
+		unmarshaler := NewUnmarshaler("key", WithFromArray())
+		if assert.NoError(t, unmarshaler.Unmarshal(map[string]any{
+			"value": []string{"foo", "bar"},
+		}, &v)) && assert.NotNil(t, v.Value) {
+			assert.Equal(t, "foo", *v.Value)
+		}
+	})
+
 	t.Run("not array", func(t *testing.T) {
 		var v struct {
 			Value string `key:"value"`

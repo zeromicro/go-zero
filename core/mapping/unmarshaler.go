@@ -875,7 +875,7 @@ func (u *Unmarshaler) processNamedField(field reflect.StructField, value reflect
 	}
 
 	if u.opts.fromArray {
-		fieldKind := field.Type.Kind()
+		fieldKind := Deref(field.Type).Kind()
 		if fieldKind != reflect.Slice && fieldKind != reflect.Array {
 			valueKind := reflect.TypeOf(mapValue).Kind()
 			if valueKind == reflect.Slice || valueKind == reflect.Array {
