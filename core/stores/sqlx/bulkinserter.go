@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/executors"
@@ -82,9 +83,7 @@ func (bi *BulkInserter) Insert(args ...any) error {
 
 // SetResultHandler sets the given handler.
 func (bi *BulkInserter) SetResultHandler(handler ResultHandler) {
-	bi.executor.Sync(func() {
-		bi.inserter.resultHandler = handler
-	})
+	bi.inserter.resultHandler.Store(handler)
 }
 
 // UpdateOrDelete runs update or delete queries, which flushes pending records first.
@@ -117,7 +116,7 @@ type dbInserter struct {
 	sqlConn       SqlConn
 	stmt          bulkStmt
 	values        []string
-	resultHandler ResultHandler
+	resultHandler atomic.Value // ResultHandler
 }
 
 func (in *dbInserter) AddTask(task any) bool {
@@ -138,8 +137,8 @@ func (in *dbInserter) Execute(bulk any) {
 		stmt = strings.Join([]string{stmt, in.stmt.suffix}, " ")
 	}
 	result, err := in.sqlConn.Exec(stmt)
-	if in.resultHandler != nil {
-		in.resultHandler(result, err)
+	if handler, _ := in.resultHandler.Load().(ResultHandler); handler != nil {
+		handler(result, err)
 	} else if err != nil {
 		logx.Errorf("sql: %s, error: %s", stmt, err)
 	}
