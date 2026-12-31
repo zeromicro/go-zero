@@ -43,11 +43,17 @@ func formatComment(comment string) string {
 }
 
 func sampleItemsFromGoType(ctx Context, tp apiSpec.Type) *spec.Items {
+	if pointer, ok := tp.(apiSpec.PointerType); ok {
+		return sampleItemsFromGoType(ctx, pointer.Type)
+	}
 	val, ok := tp.(apiSpec.ArrayType)
 	if !ok {
 		return nil
 	}
 	item := val.Value
+	if pointer, ok := item.(apiSpec.PointerType); ok {
+		item = pointer.Type
+	}
 	switch item.(type) {
 	case apiSpec.PrimitiveType:
 		return &spec.Items{
