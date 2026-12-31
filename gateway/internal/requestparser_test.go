@@ -2,14 +2,19 @@ package internal
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/golang/protobuf/proto"
+	"github.com/jhump/protoreflect/desc"
+	"github.com/jhump/protoreflect/dynamic"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/rest/pathvar"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 func TestNewRequestParserNoVar(t *testing.T) {
@@ -209,3 +214,41 @@ type badBody struct{}
 
 func (badBody) Read([]byte) (int, error) { return 0, errors.New("something bad") }
 func (badBody) Close() error             { return nil }
+
+func TestNewRequestParserQueryFields(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		deps  []string
+	}{
+		{"/?name=f&dependency=a", []string{"a"}},
+		{"/?name=f&dependency=a&dependency=b", []string{"a", "b"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, tc.query, nil)
+			parser, err := NewRequestParser(r, nil)
+			require.NoError(t, err)
+			var msg descriptorpb.FileDescriptorProto
+			assert.Zero(t, parser.NumRequests())
+			require.NoError(t, parser.Next(&msg))
+			assert.Equal(t, "f", msg.GetName())
+			assert.Equal(t, tc.deps, msg.GetDependency())
+			assert.ErrorIs(t, parser.Next(&msg), io.EOF)
+			assert.Equal(t, 1, parser.NumRequests())
+		})
+	}
+}
+
+func TestNewRequestParserDynamicQueryFields(t *testing.T) {
+	md, err := desc.LoadMessageDescriptorForMessage(&descriptorpb.UninterpretedOption{})
+	require.NoError(t, err)
+	for _, key := range []string{"identifierValue", "identifier_value"} {
+		req := httptest.NewRequest(http.MethodPost, "/?"+key+"=x", strings.NewReader(`{"aggregateValue":"body"}`))
+		req.Header.Set("Content-Type", "application/json")
+		parser, err := NewRequestParser(req, nil)
+		require.NoError(t, err)
+		msg := dynamic.NewMessage(md)
+		require.NoError(t, parser.Next(msg))
+		assert.Equal(t, "x", msg.GetFieldByName("identifier_value"))
+		assert.Equal(t, "body", msg.GetFieldByName("aggregate_value"))
+	}
+}
