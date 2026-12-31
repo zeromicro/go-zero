@@ -513,6 +513,36 @@ Content-Disposition: form-data; name="age"
 	assert.NotNil(t, Parse(r, &v))
 }
 
+func TestParseChunkedJsonBody(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		body    string
+		want    int
+		wantErr bool
+	}{
+		{name: "nonempty", body: `{"n":7}`, want: 7},
+		{name: "empty", want: 3},
+		{name: "truncated", body: `{"n":`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.body))
+			r.ContentLength = -1
+			r.TransferEncoding = []string{"chunked"}
+			r.Header.Set(header.ContentType, "Application/Json; charset=utf-8")
+			var v struct {
+				N int `json:"n,default=3"`
+			}
+			err := Parse(r, &v)
+			if tc.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, v.N)
+		})
+	}
+}
+
 func TestParseJsonBody(t *testing.T) {
 	t.Run("has body", func(t *testing.T) {
 		var v struct {

@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"reflect"
@@ -105,8 +106,13 @@ func ParseHeader(headerValue string) map[string]string {
 // ParseJsonBody parses the post request which contains json in body.
 func ParseJsonBody(r *http.Request, v any) error {
 	if withJsonBody(r) {
-		reader := io.LimitReader(r.Body, maxBodyLen)
-		return mapping.UnmarshalJsonReader(reader, v)
+		reader := &io.LimitedReader{R: r.Body, N: maxBodyLen}
+		err := mapping.UnmarshalJsonReader(reader, v)
+		// An empty chunked body should apply the same defaults as a zero-length body.
+		if r.ContentLength < 0 && reader.N == maxBodyLen && errors.Is(err, io.EOF) {
+			return mapping.UnmarshalJsonMap(nil, v)
+		}
+		return err
 	}
 
 	return mapping.UnmarshalJsonMap(nil, v)
@@ -140,5 +146,6 @@ func getValidator() Validator {
 }
 
 func withJsonBody(r *http.Request) bool {
-	return r.ContentLength > 0 && strings.Contains(strings.ToLower(r.Header.Get(header.ContentType)), header.ApplicationJson)
+	return r.ContentLength != 0 && r.Body != nil &&
+		strings.Contains(strings.ToLower(r.Header.Get(header.ContentType)), header.ApplicationJson)
 }
