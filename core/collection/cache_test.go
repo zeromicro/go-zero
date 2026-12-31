@@ -35,15 +35,13 @@ func TestCacheSetWithExpireSoon(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// NewCache starts a permanent stats loop that cannot exit the synctest bubble.
 		cache := &Cache{
-			data:           make(map[string]any),
+			data:           make(map[string]cacheEntry),
 			expire:         time.Minute,
 			lruCache:       emptyLruCache,
 			unstableExpiry: mathx.NewUnstable(expiryDeviation),
 			stats:          &cacheStat{},
 		}
-		tw, err := NewTimingWheel(time.Second, slots, func(k, v any) {
-			cache.Del(k.(string))
-		})
+		tw, err := NewTimingWheel(time.Second, slots, cache.expireEntry)
 		require.NoError(t, err)
 		defer tw.Stop()
 		cache.timingWheel = tw
@@ -59,6 +57,44 @@ func TestCacheSetWithExpireSoon(t *testing.T) {
 		require.Equal(t, "new", value)
 
 		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		_, ok = cache.Get("key")
+		assert.False(t, ok)
+	})
+}
+
+func TestCacheRefreshAfterTimerFired(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := &Cache{
+			data:           make(map[string]cacheEntry),
+			unstableExpiry: mathx.NewUnstable(0),
+			stats:          &cacheStat{},
+		}
+		WithLimit(1)(cache)
+		started, release := make(chan struct{}), make(chan struct{})
+		tw, err := NewTimingWheel(time.Second, slots, func(k, v any) {
+			select {
+			case <-release:
+			default:
+				close(started)
+				<-release
+			}
+			cache.expireEntry(k, v)
+		})
+		require.NoError(t, err)
+		defer tw.Stop()
+		cache.timingWheel = tw
+
+		cache.SetWithExpire("key", "old", time.Second)
+		<-started
+		cache.SetWithExpire("key", "new", 2*time.Second)
+		close(release)
+		synctest.Wait()
+		value, ok := cache.Get("key")
+		require.True(t, ok)
+		require.Equal(t, "new", value)
+
+		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		_, ok = cache.Get("key")
 		assert.False(t, ok)
