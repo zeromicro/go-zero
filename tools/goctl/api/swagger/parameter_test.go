@@ -118,6 +118,48 @@ func TestParametersFromType_ExampleField(t *testing.T) {
 	assert.EqualValues(t, int64(18), queryParam.SimpleSchema.Example, "form param example should be set")
 }
 
+func TestParametersFromType_Required(t *testing.T) {
+	tests := []struct {
+		name     string
+		tag      string
+		in       string
+		required bool
+	}{
+		{"header", `header:"X-Token"`, paramsInHeader, true},
+		{"optional header", `header:"X-Token,optional"`, paramsInHeader, false},
+		{"optional header with space", `header:"X-Token, optional"`, paramsInHeader, false},
+		{"optional header with dependency", `header:"X-Token,optional=X-User"`, paramsInHeader, false},
+		{"header with default", `header:"X-Lang,default=en"`, paramsInHeader, false},
+		{"header with options and default", `header:"X-Lang,options=en|zh,default=en"`, paramsInHeader, false},
+		{"header with spaces around default", `header:"X-Lang, default = en"`, paramsInHeader, false},
+		{"header with empty default", `header:"X-Lang,default="`, paramsInHeader, true},
+		{"header with options", `header:"X-Lang,options=en|zh"`, paramsInHeader, true},
+		{"path", `path:"id"`, paramsInPath, true},
+		{"form", `form:"page"`, paramsInQuery, true},
+		{"optional form", `form:"page,optional"`, paramsInQuery, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testStruct := apiSpec.DefineStruct{
+				RawName: "Request",
+				Members: []apiSpec.Member{
+					{
+						Name: "Field",
+						Type: apiSpec.PrimitiveType{RawName: "string"},
+						Tag:  tt.tag,
+					},
+				},
+			}
+
+			params := parametersFromType(testingContext(t), http.MethodGet, testStruct)
+			assert.Len(t, params, 1)
+			assert.Equal(t, tt.in, params[0].In)
+			assert.Equal(t, tt.required, params[0].Required)
+		})
+	}
+}
+
 func createTestStruct(name string, hasJson bool) apiSpec.DefineStruct {
 	tag := `form:"username"`
 	if hasJson {
