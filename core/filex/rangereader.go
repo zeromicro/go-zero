@@ -46,11 +46,8 @@ func (rr *RangeReader) Read(p []byte) (n int, err error) {
 		p = p[:rr.stop-rr.start]
 	}
 
+	// ReadAt may return both data and an error on a short read.
 	n, err = rr.file.ReadAt(p, rr.start)
-	if err != nil {
-		return n, err
-	}
-
 	rr.start += int64(n)
-	return
+	return n, err
 }

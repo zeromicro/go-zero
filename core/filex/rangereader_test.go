@@ -84,3 +84,32 @@ func TestRangeReader_AtFileEOF(t *testing.T) {
 		})
 	}
 }
+
+func TestRangeReaderShortReadAdvancesOffset(t *testing.T) {
+	file, err := fs.TempFileWithText("abc")
+	if !assert.NoError(t, err) {
+		return
+	}
+	t.Cleanup(func() { file.Close(); os.Remove(file.Name()) })
+
+	for _, size := range []int{1, 2, 8} {
+		reader := NewRangeReader(file, 1, 6)
+		buf := make([]byte, size)
+		var got []byte
+		for len(got) < 2 {
+			n, err := reader.Read(buf)
+			if !assert.Positive(t, n) {
+				return
+			}
+			got = append(got, buf[:n]...)
+			if err != nil {
+				assert.ErrorIs(t, err, io.EOF)
+				break
+			}
+		}
+		assert.Equal(t, "bc", string(got))
+		n, err := reader.Read(buf)
+		assert.Zero(t, n)
+		assert.ErrorIs(t, err, errExceedFileSize)
+	}
+}
