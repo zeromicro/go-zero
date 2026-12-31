@@ -41,6 +41,11 @@ func getTaggedFieldValueMap(v reflect.Value) (map[string]any, error) {
 
 	for i := 0; i < size; i++ {
 		field := rt.Field(i)
+		key := parseTagName(field)
+		if key == tagIgnore {
+			continue
+		}
+
 		if field.Anonymous && mapping.Deref(field.Type).Kind() == reflect.Struct {
 			inner, err := getTaggedFieldValueMap(reflect.Indirect(v).Field(i))
 			if err != nil {
@@ -54,7 +59,6 @@ func getTaggedFieldValueMap(v reflect.Value) (map[string]any, error) {
 			continue
 		}
 
-		key := parseTagName(field)
 		if len(key) == 0 {
 			continue
 		}

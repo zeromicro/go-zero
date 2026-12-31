@@ -252,3 +252,26 @@ func benchmarkRowsOf[T any](b *testing.B) {
 		})
 	}
 }
+
+func TestIgnoredFieldsKeepPositionalBinding(t *testing.T) {
+	type Hidden struct {
+		Name string `db:"name"`
+	}
+	type row struct {
+		*Hidden `db:"-"`
+		ID      int
+		Skip    int `db:"-"`
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		conn := NewSqlConnFromDB(db)
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
+		got := row{Skip: 42}
+		require.NoError(t, conn.QueryRow(&got, "select id from t"))
+		require.Equal(t, row{ID: 7, Skip: 42}, got)
+
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7).AddRow(8))
+		var rows []row
+		require.NoError(t, conn.QueryRows(&rows, "select id from t"))
+		require.Equal(t, []row{{ID: 7}, {ID: 8}}, rows)
+	})
+}
