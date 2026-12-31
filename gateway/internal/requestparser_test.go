@@ -252,3 +252,27 @@ func TestNewRequestParserDynamicQueryFields(t *testing.T) {
 		assert.Equal(t, "body", msg.GetFieldByName("aggregate_value"))
 	}
 }
+
+// A legacy proto.Message without a generated descriptor.
+type descriptorlessMessage struct{}
+
+func (*descriptorlessMessage) Reset()         {}
+func (*descriptorlessMessage) String() string { return "" }
+func (*descriptorlessMessage) ProtoMessage()  {}
+
+func TestParamRequestParserDescriptorError(t *testing.T) {
+	p := &paramRequestParser{data: map[string]any{"name": []string{"f"}}}
+	require.Error(t, p.Next(&descriptorlessMessage{}))
+	assert.Zero(t, p.NumRequests())
+
+	var msg descriptorpb.FileDescriptorProto
+	require.NoError(t, p.Next(&msg))
+	assert.Equal(t, "f", msg.GetName())
+}
+
+func TestParamRequestParserEncodingError(t *testing.T) {
+	p := &paramRequestParser{data: map[string]any{"name": make(chan int)}}
+	var msg descriptorpb.FileDescriptorProto
+	require.ErrorContains(t, p.Next(&msg), "unsupported type")
+	assert.Zero(t, p.NumRequests())
+}
