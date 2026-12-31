@@ -8,7 +8,8 @@ import (
 
 func TestNopShedder(t *testing.T) {
 	Disable()
-	shedder := NewAdaptiveShedder()
+	defer enabled.Set(true)
+	shedder := NewAdaptiveShedder(WithBuckets(0), WithWindow(0))
 	for i := 0; i < 1000; i++ {
 		p, err := shedder.Allow()
 		assert.Nil(t, err)

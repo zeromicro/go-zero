@@ -282,3 +282,26 @@ func newRollingWindow() *collection.RollingWindow[int64, *collection.Bucket[int6
 		return new(collection.Bucket[int64])
 	}, buckets, bucketDuration, collection.IgnoreCurrentBucket[int64, *collection.Bucket[int64]]())
 }
+
+func TestNewAdaptiveShedderWindow(t *testing.T) {
+	for _, n := range []int{0, -1} {
+		assert.PanicsWithValue(t, "buckets must be positive", func() {
+			NewAdaptiveShedder(WithBuckets(n))
+		})
+	}
+	for _, window := range []time.Duration{0, -time.Second, time.Nanosecond} {
+		assert.PanicsWithValue(t, "window must allow at least one nanosecond per bucket", func() {
+			NewAdaptiveShedder(WithWindow(window), WithBuckets(2))
+		})
+	}
+
+	s := NewAdaptiveShedder().(*adaptiveShedder)
+	assert.Equal(t, 0.01, s.windowScale)
+	assert.Equal(t, int64(defaultCpuThreshold), s.cpuThreshold)
+	for _, shedder := range []Shedder{s, NewAdaptiveShedder(WithWindow(2*time.Nanosecond), WithBuckets(2))} {
+		p, err := shedder.Allow()
+		if assert.NoError(t, err) {
+			p.Pass()
+		}
+	}
+}
