@@ -232,7 +232,28 @@ func isRequired(ctx Context, tags *apiSpec.Tags) bool {
 	if err == nil {
 		return !isOptional(ctx, tag.Options)
 	}
+	tag, err = tags.Get(tagHeader)
+	if err == nil {
+		return isHeaderRequired(tag.Options)
+	}
 	return false
+}
+
+// isHeaderRequired returns false if the header has a default value or is optional,
+// including optional=X, where it only depends on another header.
+func isHeaderRequired(options []string) bool {
+	for _, option := range options {
+		key, val, _ := strings.Cut(option, "=")
+		switch strings.TrimSpace(key) {
+		case optionalFlag:
+			return false
+		case "default":
+			if len(strings.TrimSpace(val)) > 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isOptional(_ Context, options []string) bool {
