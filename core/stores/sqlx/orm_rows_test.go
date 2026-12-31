@@ -97,6 +97,47 @@ func TestPartialScanOnlyAllocatesSelectedPointers(t *testing.T) {
 	})
 }
 
+func TestPartialScanUnexportedFields(t *testing.T) {
+	type details struct {
+		Name *string `db:"name"`
+	}
+	var got struct {
+		*details
+		ID  int `db:"id"`
+		age int `db:"age"`
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		conn := NewSqlConnFromDB(db)
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"extra", "id"}).AddRow("ignored", 7))
+		require.NoError(t, conn.QueryRowPartial(&got, "select extra, id from t"))
+		require.Equal(t, 7, got.ID)
+		require.Nil(t, got.details)
+
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("alice"))
+		require.ErrorIs(t, conn.QueryRowPartial(&got, "select name from t"), ErrNotReadableValue)
+		require.Nil(t, got.details)
+
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"age"}).AddRow(21))
+		require.ErrorIs(t, conn.QueryRowPartial(&got, "select age from t"), ErrNotReadableValue)
+		require.Zero(t, got.age)
+	})
+}
+
+func TestPartialScanPositionalExcessColumns(t *testing.T) {
+	type details struct{ Name string }
+	var got struct {
+		*details
+		ID *int
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		conn := NewSqlConnFromDB(db)
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id", "extra"}).AddRow(1, 2))
+		require.ErrorIs(t, conn.QueryRowPartial(&got, "select id, extra from t"), ErrNotMatchDestination)
+		require.Nil(t, got.details)
+		require.Nil(t, got.ID)
+	})
+}
+
 func TestUnmarshalRowsPositionalPointers(t *testing.T) {
 	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
 		rs := sqlmock.NewRows([]string{"first", "second"}).
