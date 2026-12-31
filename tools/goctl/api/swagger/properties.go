@@ -13,8 +13,6 @@ func propertiesFromType(ctx Context, tp apiSpec.Type) (spec.SchemaProperties, []
 	switch val := tp.(type) {
 	case apiSpec.PointerType:
 		return propertiesFromType(ctx, val.Type)
-	case apiSpec.ArrayType:
-		return propertiesFromType(ctx, val.Value)
 	case apiSpec.DefineStruct, apiSpec.NestedStruct:
 		rangeMemberAndDo(ctx, val, func(tag *apiSpec.Tags, required bool, member apiSpec.Member) {
 			var (
@@ -70,22 +68,6 @@ func propertiesFromType(ctx Context, tp apiSpec.Type) (spec.SchemaProperties, []
 			switch sampleTypeFromGoType(ctx, member.Type) {
 			case swaggerTypeArray:
 				schema.Items = itemsFromGoType(ctx, member.Type)
-				// Special handling for arrays with useDefinitions
-				if ctx.UseDefinitions {
-					// For arrays, check if the array element (not the array itself) contains a struct
-					if arrayType, ok := member.Type.(apiSpec.ArrayType); ok {
-						if structName, containsStruct := containsStruct(arrayType.Value); containsStruct {
-							// Set the $ref inside the items, not at the schema level
-							schema.Items = &spec.SchemaOrArray{
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Ref: spec.MustCreateRef(getRefName(structName)),
-									},
-								},
-							}
-						}
-					}
-				}
 			case swaggerTypeObject:
 				p, r := propertiesFromType(ctx, member.Type)
 				schema.Properties = p
@@ -114,18 +96,33 @@ func propertiesFromType(ctx Context, tp apiSpec.Type) (spec.SchemaProperties, []
 	return properties, requiredFields
 }
 
+// containsStruct returns the name of the struct that tp is or points to.
+// Arrays and maps are not unwrapped, their $ref belongs to the element schema.
 func containsStruct(tp apiSpec.Type) (string, bool) {
 	switch val := tp.(type) {
 	case apiSpec.PointerType:
 		return containsStruct(val.Type)
-	case apiSpec.ArrayType:
-		return containsStruct(val.Value)
 	case apiSpec.DefineStruct:
 		return val.RawName, true
-	case apiSpec.MapType:
-		return containsStruct(val.Value)
 	default:
 		return "", false
+	}
+}
+
+// refFromGoType returns a schema with only the $ref of the struct,
+// or nil if tp is not a struct or useDefinitions is off.
+func refFromGoType(ctx Context, tp apiSpec.Type) *spec.Schema {
+	if !ctx.UseDefinitions {
+		return nil
+	}
+	structName, ok := containsStruct(tp)
+	if !ok {
+		return nil
+	}
+	return &spec.Schema{
+		SchemaProps: spec.SchemaProps{
+			Ref: spec.MustCreateRef(getRefName(structName)),
+		},
 	}
 }
 

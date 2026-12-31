@@ -1,6 +1,7 @@
 package swagger
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -71,6 +72,46 @@ func TestJsonResponseFromTypeStatusCode(t *testing.T) {
 			if test.response == nil {
 				assert.Nil(t, responses.StatusCodeResponses[test.want].Schema)
 			}
+		})
+	}
+}
+
+func TestJsonResponseFromTypeArray(t *testing.T) {
+	tests := []struct {
+		name           string
+		useDefinitions bool
+		want           string
+	}{
+		{
+			name:           "with definitions",
+			useDefinitions: true,
+			want:           `{"type":"array","items":{"$ref":"#/definitions/User"}}`,
+		},
+		{
+			name: "without definitions",
+			want: `{"type":"array","items":{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := Context{UseDefinitions: tt.useDefinitions}
+			responses := jsonResponseFromType(ctx, spec.AtDoc{}, spec.ArrayType{
+				Value: spec.DefineStruct{
+					RawName: "User",
+					Members: []spec.Member{
+						{
+							Name: "Name",
+							Type: spec.PrimitiveType{RawName: "string"},
+							Tag:  `json:"name"`,
+						},
+					},
+				},
+			})
+
+			got, err := json.Marshal(responses.StatusCodeResponses[http.StatusOK].Schema)
+			assert.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
 		})
 	}
 }

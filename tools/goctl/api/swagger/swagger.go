@@ -69,6 +69,9 @@ func sampleItemsFromGoType(ctx Context, tp apiSpec.Type) *spec.Items {
 
 // itemsFromGoType returns the schema or array of the type, just for non json body parameters.
 func itemsFromGoType(ctx Context, tp apiSpec.Type) *spec.SchemaOrArray {
+	if pointer, ok := tp.(apiSpec.PointerType); ok {
+		return itemsFromGoType(ctx, pointer.Type)
+	}
 	array, ok := tp.(apiSpec.ArrayType)
 	if !ok {
 		return nil
@@ -77,9 +80,18 @@ func itemsFromGoType(ctx Context, tp apiSpec.Type) *spec.SchemaOrArray {
 }
 
 func mapFromGoType(ctx Context, tp apiSpec.Type) *spec.SchemaOrBool {
+	if pointer, ok := tp.(apiSpec.PointerType); ok {
+		return mapFromGoType(ctx, pointer.Type)
+	}
 	mapType, ok := tp.(apiSpec.MapType)
 	if !ok {
 		return nil
+	}
+	if ref := refFromGoType(ctx, mapType.Value); ref != nil {
+		return &spec.SchemaOrBool{
+			Allows: true,
+			Schema: ref,
+		}
 	}
 	var schema = &spec.Schema{
 		SchemaProps: spec.SchemaProps{
@@ -103,6 +115,11 @@ func mapFromGoType(ctx Context, tp apiSpec.Type) *spec.SchemaOrBool {
 
 // itemFromGoType returns the schema or array of the type, just for non json body parameters.
 func itemFromGoType(ctx Context, tp apiSpec.Type) *spec.SchemaOrArray {
+	if ref := refFromGoType(ctx, tp); ref != nil {
+		return &spec.SchemaOrArray{
+			Schema: ref,
+		}
+	}
 	switch itemType := tp.(type) {
 	case apiSpec.PrimitiveType:
 		return &spec.SchemaOrArray{

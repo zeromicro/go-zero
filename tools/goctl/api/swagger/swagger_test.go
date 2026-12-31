@@ -1,6 +1,7 @@
 package swagger
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -137,6 +138,72 @@ func TestArrayWithoutDefinitions(t *testing.T) {
 	assert.Equal(t, "object", arrayField.Items.Schema.Type[0])
 	assert.Contains(t, arrayField.Items.Schema.Properties, "itemName")
 	assert.Equal(t, []string{"itemName"}, arrayField.Items.Schema.Required)
+}
+
+func TestContainerFieldsWithDefinitions(t *testing.T) {
+	user := spec.DefineStruct{
+		RawName: "User",
+		Members: []spec.Member{
+			{
+				Name: "Name",
+				Type: spec.PrimitiveType{RawName: "string"},
+				Tag:  `json:"name"`,
+			},
+		},
+	}
+	tests := []struct {
+		name string
+		tp   spec.Type
+		want string
+	}{
+		{
+			name: "map of structs",
+			tp:   spec.MapType{Key: "string", Value: user},
+			want: `{"type":"object","additionalProperties":{"$ref":"#/definitions/User"}}`,
+		},
+		{
+			name: "map of struct pointers",
+			tp:   spec.MapType{Key: "string", Value: spec.PointerType{Type: user}},
+			want: `{"type":"object","additionalProperties":{"$ref":"#/definitions/User"}}`,
+		},
+		{
+			name: "map of arrays",
+			tp:   spec.MapType{Key: "string", Value: spec.ArrayType{Value: user}},
+			want: `{"type":"object","additionalProperties":{"type":"array","items":{"$ref":"#/definitions/User"}}}`,
+		},
+		{
+			name: "array of arrays",
+			tp:   spec.ArrayType{Value: spec.ArrayType{Value: user}},
+			want: `{"type":"array","items":{"type":"array","items":{"$ref":"#/definitions/User"}}}`,
+		},
+		{
+			name: "array of maps",
+			tp:   spec.ArrayType{Value: spec.MapType{Key: "string", Value: user}},
+			want: `{"type":"array","items":{"type":"object","additionalProperties":{"$ref":"#/definitions/User"}}}`,
+		},
+		{
+			name: "pointer to map",
+			tp:   spec.PointerType{Type: spec.MapType{Key: "string", Value: user}},
+			want: `{"type":"object","additionalProperties":{"$ref":"#/definitions/User"}}`,
+		},
+		{
+			name: "map of array pointers",
+			tp:   spec.MapType{Key: "string", Value: spec.PointerType{Type: spec.ArrayType{Value: user}}},
+			want: `{"type":"object","additionalProperties":{"type":"array","items":{"$ref":"#/definitions/User"}}}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			properties, _ := propertiesFromType(Context{UseDefinitions: true}, spec.DefineStruct{
+				RawName: "Resp",
+				Members: []spec.Member{{Name: "Users", Type: tt.tp, Tag: `json:"users"`}},
+			})
+			got, err := json.Marshal(properties["users"])
+			assert.NoError(t, err)
+			assert.JSONEq(t, tt.want, string(got))
+		})
+	}
 }
 
 func TestPropertiesFromTypeInlinePointerMembers(t *testing.T) {
