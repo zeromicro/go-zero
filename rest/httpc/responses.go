@@ -11,9 +11,12 @@ import (
 	"github.com/zeromicro/go-zero/rest/internal/header"
 )
 
-// Parse parses the response.
+// Parse parses the response and closes its body.
 func Parse(resp *http.Response, val any) error {
 	if err := ParseHeaders(resp, val); err != nil {
+		if resp.Body != nil {
+			resp.Body.Close()
+		}
 		return err
 	}
 
