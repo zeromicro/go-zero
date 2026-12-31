@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 
 	ztrace "github.com/zeromicro/go-zero/core/trace"
 	"go.opentelemetry.io/otel"
@@ -48,6 +49,11 @@ func UnaryTracingInterceptor(ctx context.Context, method string, req, reply any,
 func StreamTracingInterceptor(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn,
 	method string, streamer grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	ctx, span := startSpan(ctx, method, cc.Target())
+	// The callback can run before streamer returns, so keep its result buffered.
+	streamFinished := make(chan error, 1)
+	opts = append(slices.Clip(opts), grpc.OnFinish(func(err error) {
+		streamFinished <- err
+	}))
 	s, err := streamer(ctx, desc, cc, method, opts...)
 	if err != nil {
 		st, ok := status.FromError(err)
@@ -61,7 +67,7 @@ func StreamTracingInterceptor(ctx context.Context, desc *grpc.StreamDesc, cc *gr
 		return s, err
 	}
 
-	stream := wrapClientStream(ctx, s, desc)
+	stream := wrapClientStream(ctx, s, desc, streamFinished)
 
 	go func() {
 		if err := <-stream.Finished; err != nil {
@@ -169,7 +175,8 @@ func startSpan(ctx context.Context, method, target string) (context.Context, tra
 }
 
 // wrapClientStream wraps s with given ctx and desc.
-func wrapClientStream(ctx context.Context, s grpc.ClientStream, desc *grpc.StreamDesc) *clientStream {
+func wrapClientStream(ctx context.Context, s grpc.ClientStream, desc *grpc.StreamDesc,
+	streamFinished <-chan error) *clientStream {
 	events := make(chan streamEvent)
 	eventsDone := make(chan struct{})
 	finished := make(chan error)
@@ -190,6 +197,9 @@ func wrapClientStream(ctx context.Context, s grpc.ClientStream, desc *grpc.Strea
 				}
 			case <-ctx.Done():
 				finished <- ctx.Err()
+				return
+			case err := <-streamFinished:
+				finished <- err
 				return
 			}
 		}
