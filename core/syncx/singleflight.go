@@ -1,12 +1,18 @@
 package syncx
 
-import "sync"
+import (
+	"errors"
+	"sync"
+)
+
+var errCallAborted = errors.New("singleflight: function did not return")
 
 type (
 	// SingleFlight lets the concurrent calls with the same key to share the call result.
 	// For example, A called F, before it's done, B called F. Then B would not execute F,
 	// and shared the result returned by F which called by A.
 	// The calls with the same key are dependent, concurrent calls share the returned values.
+	// If F panics or calls runtime.Goexit, waiting callers receive an error.
 	// A ------->calls F with key<------------------->returns val
 	// B --------------------->calls F with key------>returns val
 	SingleFlight interface {
@@ -61,7 +67,8 @@ func (g *flightGroup) createCall(key string) (c *call, done bool) {
 		return c, true
 	}
 
-	c = new(call)
+	// A normal return from fn replaces this error before the waiters wake up.
+	c = &call{err: errCallAborted}
 	c.wg.Add(1)
 	g.calls[key] = c
 	g.lock.Unlock()

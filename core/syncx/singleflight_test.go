@@ -146,3 +146,38 @@ func TestExclusiveCallDoExDupSuppress(t *testing.T) {
 		}
 	})
 }
+
+func TestSingleFlightPanic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewSingleFlight()
+		release := make(chan struct{})
+		go func() {
+			defer func() {
+				if got := recover(); got != "failed" {
+					t.Errorf("panic = %v, want failed", got)
+				}
+			}()
+			g.Do("key", func() (any, error) { <-release; panic("failed") })
+		}()
+		synctest.Wait()
+
+		fn := func() (any, error) { return "next", nil }
+		go func() {
+			if v, err := g.Do("key", fn); v != nil || err == nil {
+				t.Errorf("Do waiter got (%v, %v), want nil and an error", v, err)
+			}
+		}()
+		go func() {
+			if v, fresh, err := g.DoEx("key", fn); v != nil || fresh || err == nil {
+				t.Errorf("DoEx waiter got (%v, %t, %v), want nil, false and an error", v, fresh, err)
+			}
+		}()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+
+		if v, fresh, err := g.DoEx("key", fn); v != "next" || !fresh || err != nil {
+			t.Errorf("DoEx after panic got (%v, %t, %v)", v, fresh, err)
+		}
+	})
+}
