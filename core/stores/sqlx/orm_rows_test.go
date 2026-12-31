@@ -46,14 +46,54 @@ func TestUnmarshalRowsColumnBindings(t *testing.T) {
 		got, err = read(sqlmock.NewRows([]string{"id"}).AddRow(1).AddRow(2), false)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
-		require.NotNil(t, got[0].Name)
-		require.NotNil(t, got[1].Name)
-		require.NotSame(t, got[0].Name, got[1].Name)
+		require.Nil(t, got[0].Name)
+		require.Nil(t, got[1].Name)
 
 		_, err = read(sqlmock.NewRows([]string{"id"}), true)
 		require.NoError(t, err)
 		_, err = read(sqlmock.NewRows([]string{"id"}).AddRow(1), true)
 		require.ErrorIs(t, err, ErrNotMatchDestination)
+	})
+}
+
+func TestPartialScanOnlyAllocatesSelectedPointers(t *testing.T) {
+	type Info struct {
+		Name *string `db:"name"`
+	}
+	type row struct {
+		*Info
+		ID    int   `db:"id"`
+		Other **int `db:"other"`
+		Skip  int   `db:"-"`
+	}
+	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
+		conn := NewSqlConnFromDB(db)
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
+		var got row
+		require.NoError(t, conn.QueryRowPartial(&got, "select id from t"))
+		require.Equal(t, row{ID: 7}, got)
+
+		info := &Info{}
+		got.Info = info
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(9))
+		require.NoError(t, conn.QueryRowPartial(&got, "select id from t"))
+		require.Same(t, info, got.Info)
+		require.Nil(t, got.Name)
+
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow(nil).AddRow(""))
+		var rows []row
+		require.NoError(t, conn.QueryRowsPartial(&rows, "select name from t"))
+		empty := ""
+		require.Equal(t, []row{{Info: &Info{}}, {Info: &Info{Name: &empty}}}, rows)
+
+		var positional struct {
+			ID    *int
+			Other *string
+		}
+		mock.ExpectQuery("select").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(8))
+		require.NoError(t, conn.QueryRowPartial(&positional, "select id from t"))
+		require.Equal(t, 8, *positional.ID)
+		require.Nil(t, positional.Other)
 	})
 }
 

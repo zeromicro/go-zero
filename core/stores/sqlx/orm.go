@@ -161,10 +161,11 @@ func (l *structLayout) collect(t reflect.Type, prefix []int, parents []reflect.T
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		tag := parseTagName(f)
-		// These fields have different visibility rules for tagged and
-		// positional scans. Leave them to the general mapper.
+		// Strict scans retain the general mapper's visibility and pointer rules.
 		if !f.IsExported() || tag == tagIgnore {
 			l.fallback = true
+		}
+		if tag == tagIgnore {
 			continue
 		}
 
@@ -174,18 +175,24 @@ func (l *structLayout) collect(t reflect.Type, prefix []int, parents []reflect.T
 			ft = ft.Elem()
 			if ft.Kind() == reflect.Ptr {
 				l.fallback = true
-				continue
 			}
 			l.pointers = append(l.pointers, path)
 		}
 		if f.Anonymous && ft.Kind() == reflect.Struct {
+			start := len(l.fields)
 			if !l.collect(ft, path, append(parents, t)) {
 				return false
+			}
+			// Positional scans skip unexported embedded fields.
+			if !f.IsExported() {
+				l.fields = l.fields[:start]
 			}
 			continue
 		}
 
-		l.fields = append(l.fields, path)
+		if f.IsExported() {
+			l.fields = append(l.fields, path)
+		}
 		if tag != "" {
 			l.tagged[tag] = path
 		}
@@ -207,7 +214,7 @@ func newRowBinder(t reflect.Type, columns []string, strict bool) rowBinder {
 	if layout == nil {
 		return rowBinder{}
 	}
-	if layout.fallback || (strict && len(columns) < len(layout.fields)) ||
+	if (strict && (layout.fallback || len(columns) < len(layout.fields))) ||
 		(len(layout.tagged) == 0 && len(columns) > len(layout.fields)) {
 		return rowBinder{layout: layout, columns: columns, strict: strict}
 	}
@@ -224,7 +231,7 @@ func newRowBinder(t reflect.Type, columns []string, strict bool) rowBinder {
 		}
 	}
 
-	return rowBinder{layout: layout, paths: paths, values: values}
+	return rowBinder{layout: layout, paths: paths, values: values, strict: strict}
 }
 
 func (b *rowBinder) bind(row reflect.Value) ([]any, error) {
@@ -232,9 +239,14 @@ func (b *rowBinder) bind(row reflect.Value) ([]any, error) {
 		return nil, ErrUnsupportedValueType
 	}
 	if b.values == nil {
+		if !b.strict {
+			return nil, ErrNotMatchDestination
+		}
 		return mapStructFieldsIntoSlice(row, b.columns, b.strict)
 	}
-	// Match unwrapFields even for pointers omitted by a partial query.
+	if !b.strict {
+		return b.bindPartial(row)
+	}
 	for _, path := range b.layout.pointers {
 		field := row.FieldByIndex(path)
 		if field.IsNil() {
@@ -250,6 +262,37 @@ func (b *rowBinder) bind(row reflect.Value) ([]any, error) {
 		// Positional scans target the pointee, tagged scans the field itself.
 		if positional {
 			field = reflect.Indirect(field)
+		}
+		b.values[i] = field.Addr().Interface()
+	}
+	return b.values, nil
+}
+
+// bindPartial initializes only pointers on a selected column's path. A tagged
+// leaf is scanned by address so database/sql can distinguish NULL from zero.
+func (b *rowBinder) bindPartial(row reflect.Value) ([]any, error) {
+	positional := len(b.layout.tagged) == 0
+	for i := range b.values {
+		path := b.paths[i]
+		if path == nil {
+			continue
+		}
+		field := row
+		for j, index := range path {
+			field = field.Field(index)
+			if field.Kind() != reflect.Ptr || (!positional && j == len(path)-1) {
+				continue
+			}
+			if field.IsNil() {
+				if !field.CanSet() {
+					return nil, ErrNotReadableValue
+				}
+				field.Set(reflect.New(field.Type().Elem()))
+			}
+			field = field.Elem()
+		}
+		if !field.Addr().CanInterface() {
+			return nil, ErrNotReadableValue
 		}
 		b.values[i] = field.Addr().Interface()
 	}
