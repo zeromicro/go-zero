@@ -47,6 +47,28 @@ func TestScannerDoesNotReturnEmptyEOF(t *testing.T) {
 	}
 }
 
+func TestScannerCRLF(t *testing.T) {
+	tests := []struct {
+		input string
+		want  []string
+	}{
+		{input: "one\r\ntwo\r\n", want: []string{"one", "two"}},
+		{input: "\r\none\n\r\ntwo", want: []string{"", "one", "", "two"}},
+		{input: "one\rtwo\r\nlast\r", want: []string{"one\rtwo", "last\r"}},
+	}
+
+	for _, test := range tests {
+		scanner := NewTextLineScanner(strings.NewReader(test.input))
+		var lines []string
+		for scanner.Scan() {
+			line, err := scanner.Line()
+			assert.NoError(t, err)
+			lines = append(lines, line)
+		}
+		assert.Equal(t, test.want, lines)
+	}
+}
+
 func TestBadScanner(t *testing.T) {
 	scanner := NewTextLineScanner(iotest.ErrReader(iotest.ErrTimeout))
 	assert.False(t, scanner.Scan())
