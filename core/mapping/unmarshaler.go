@@ -674,7 +674,8 @@ func (u *Unmarshaler) processFieldNotFromString(fieldType reflect.Type, value re
 		}
 
 		return fillDurationValue(fieldType, value, v)
-	case valueKind == reflect.String && typeKind == reflect.Struct && u.implementsUnmarshaler(fieldType):
+	case valueKind == reflect.String && typeKind == reflect.Struct && fieldType.Kind() == reflect.Ptr &&
+		u.implementsUnmarshaler(fieldType):
 		// Preserve the unquoted string passed to existing pointer fields.
 		v, err := convertToString(mapValue, fullName)
 		if err != nil {

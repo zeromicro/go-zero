@@ -6301,6 +6301,36 @@ func TestUnmarshal_Unmarshaler(t *testing.T) {
 		assert.Equal(t, "en", v.Foo.Locale)
 	})
 
+	t.Run("value receiver gets valid JSON", func(t *testing.T) {
+		var v struct {
+			Foo valueReceiverUnmarshaler `json:"name"`
+		}
+		var name string
+		v.Foo.Name = &name
+
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"name":"hello"}`), &v))
+		assert.Equal(t, "hello", name)
+	})
+
+	t.Run("value field decodes array", func(t *testing.T) {
+		var v struct {
+			Foo mockUnmarshaler `json:"name"`
+		}
+
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"name":["hello",42]}`), &v))
+		assert.JSONEq(t, `["hello",42]`, v.Foo.Name)
+	})
+
+	t.Run("value field returns array marshal error", func(t *testing.T) {
+		var v struct {
+			Foo mockUnmarshaler `json:"name"`
+		}
+		input := map[string]any{"name": []any{make(chan int)}}
+
+		var typeErr *json.UnsupportedTypeError
+		assert.ErrorAs(t, UnmarshalJsonMap(input, &v), &typeErr)
+	})
+
 	t.Run("value field returns custom error", func(t *testing.T) {
 		var v struct {
 			Foo mockUnmarshalerWithError `json:"name"`
@@ -6596,6 +6626,14 @@ type mockUnmarshaler struct {
 func (m *mockUnmarshaler) UnmarshalJSON(b []byte) error {
 	m.Name = string(b)
 	return nil
+}
+
+type valueReceiverUnmarshaler struct {
+	Name *string
+}
+
+func (m valueReceiverUnmarshaler) UnmarshalJSON(b []byte) error {
+	return json.Unmarshal(b, m.Name)
 }
 
 type mockUnmarshalerWithError struct {
