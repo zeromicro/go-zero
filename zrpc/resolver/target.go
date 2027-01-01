@@ -10,8 +10,11 @@ import (
 
 // BuildDirectTarget returns a string that represents the given endpoints with direct schema.
 func BuildDirectTarget(endpoints []string) string {
-	return fmt.Sprintf("%s:///%s", internal.DirectScheme,
-		strings.Join(endpoints, internal.EndpointSep))
+	target := url.URL{
+		Scheme: internal.DirectScheme,
+		Path:   "/" + strings.Join(endpoints, internal.EndpointSep),
+	}
+	return target.String()
 }
 
 // BuildDiscovTarget returns a string that represents the given endpoints with discov schema.

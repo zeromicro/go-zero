@@ -45,6 +45,29 @@ func dialer(t *testing.T) func(context.Context, string) (net.Conn, error) {
 	}
 }
 
+func TestNewClientWithScopedIPv6Endpoint(t *testing.T) {
+	const endpoint = "[fe80::1%en0]:8080"
+	dial := dialer(t)
+	addresses := make(chan string, 1)
+	client, err := NewClient(RpcClientConf{
+		Endpoints: []string{endpoint},
+	}, WithDialOption(grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+		select {
+		case addresses <- addr:
+		default:
+		}
+		return dial(ctx, addr)
+	})))
+	require.NoError(t, err)
+	t.Cleanup(func() { client.Conn().Close() })
+	select {
+	case addr := <-addresses:
+		assert.Equal(t, endpoint, addr)
+	default:
+		t.Fatal("client connected without calling the dialer")
+	}
+}
+
 func TestDepositServer_Deposit(t *testing.T) {
 	tests := []struct {
 		name    string
