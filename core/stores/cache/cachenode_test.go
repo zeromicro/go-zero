@@ -12,6 +12,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/collection"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/mathx"
@@ -93,6 +94,45 @@ func TestCacheNode_DelCacheWithErrors(t *testing.T) {
 		errNotFound:    errTestNotFound,
 	}
 	assert.Nil(t, cn.Del("third", "fourth"))
+}
+
+func TestCacheNode_AsyncRetryDelCacheCopiesKeys(t *testing.T) {
+	r := miniredis.RunT(t)
+	require.NoError(t, r.Set("first", "one"))
+	require.NoError(t, r.Set("second", "two"))
+	require.NoError(t, r.Set("third", "three"))
+
+	old := timingWheel.Load()
+	ticker := timex.NewFakeTicker()
+	retried := make(chan error, 1)
+	tw, err := collection.NewTimingWheelWithTicker(time.Second, timingWheelSlots, func(_, value any) {
+		retried <- value.(delayTask).task()
+	}, ticker)
+	require.NoError(t, err)
+	timingWheel.Store(tw)
+	t.Cleanup(func() {
+		tw.Stop()
+		timingWheel.Store(old)
+	})
+
+	node := cacheNode{rds: redis.New(r.Addr())}
+	keys := []string{"first", "second"}
+	r.SetError("ERR simulated delete failure")
+	require.NoError(t, node.Del(keys...))
+	r.SetError("")
+	keys[0] = "third"
+
+	ticker.Tick()
+	select {
+	case err := <-retried:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the cache delete retry")
+	}
+
+	assert.False(t, r.Exists("first"))
+	assert.False(t, r.Exists("second"))
+	assert.True(t, r.Exists("third"))
 }
 
 func TestCacheNode_InvalidCache(t *testing.T) {

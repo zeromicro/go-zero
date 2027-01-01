@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"sync"
 	"time"
 
@@ -178,6 +179,7 @@ func (c cacheNode) aroundDuration(duration time.Duration) time.Duration {
 }
 
 func (c cacheNode) asyncRetryDelCache(keys ...string) {
+	keys = slices.Clone(keys)
 	AddCleanTask(func() error {
 		_, err := c.rds.Del(keys...)
 		return err
