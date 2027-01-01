@@ -6290,6 +6290,17 @@ func TestUnmarshal_Unmarshaler(t *testing.T) {
 		assert.Error(t, UnmarshalJsonBytes([]byte(body), &v))
 	})
 
+	t.Run("value field preserves existing state", func(t *testing.T) {
+		var v struct {
+			Foo mockUnmarshaler `json:"name"`
+		}
+		v.Foo.Locale = "en"
+
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"name":"hello"}`), &v))
+		assert.Equal(t, `"hello"`, v.Foo.Name)
+		assert.Equal(t, "en", v.Foo.Locale)
+	})
+
 	t.Run("value field returns custom error", func(t *testing.T) {
 		var v struct {
 			Foo mockUnmarshalerWithError `json:"name"`
@@ -6578,7 +6589,8 @@ func (m mockValuerWithParent) Parent() valuerWithParent {
 }
 
 type mockUnmarshaler struct {
-	Name string
+	Name   string
+	Locale string
 }
 
 func (m *mockUnmarshaler) UnmarshalJSON(b []byte) error {

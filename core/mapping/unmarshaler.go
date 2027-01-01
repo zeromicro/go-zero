@@ -362,6 +362,10 @@ func (u *Unmarshaler) fillUnmarshalerStruct(fieldType reflect.Type,
 
 	baseType := Deref(fieldType)
 	target := reflect.New(baseType)
+	if fieldType.Kind() == reflect.Struct {
+		target.Elem().Set(value)
+	}
+
 	switch u.key {
 	case jsonTagKey:
 		unmarshaler, ok := reflect.TypeAssert[json.Unmarshaler](target)
