@@ -59,7 +59,13 @@ func NewPool(n int, create func() any, destroy func(any), opts ...PoolOption) *P
 // Get gets a resource.
 func (p *Pool) Get() any {
 	p.lock.Lock()
-	defer p.lock.Unlock()
+	defer func() {
+		// Pass the wakeup on if a failed replacement left capacity available.
+		if p.created < p.limit {
+			p.cond.Signal()
+		}
+		p.lock.Unlock()
+	}()
 
 	for {
 		if p.head != nil {
@@ -75,8 +81,11 @@ func (p *Pool) Get() any {
 		}
 
 		if p.created < p.limit {
-			p.created++
-			return p.create()
+			item := p.create()
+			if item != nil {
+				p.created++
+			}
+			return item
 		}
 
 		p.cond.Wait()
