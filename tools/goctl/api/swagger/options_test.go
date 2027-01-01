@@ -105,28 +105,62 @@ func TestEnumsValueFromOptions(t *testing.T) {
 	tests := []struct {
 		name     string
 		options  []string
+		apiType  spec.Type
 		expected []any
 	}{
 		{
 			name:     "Valid enums",
 			options:  []string{"options=a|b|c"},
+			apiType:  spec.PrimitiveType{RawName: "string"},
 			expected: []any{"a", "b", "c"},
+		},
+		{
+			name:     "Integer enums",
+			options:  []string{"options=1|2"},
+			apiType:  spec.PrimitiveType{RawName: "int"},
+			expected: []any{int64(1), int64(2)},
+		},
+		{
+			name:     "Pointer to integer enums",
+			options:  []string{"options=1|2"},
+			apiType:  spec.PointerType{RawName: "*int", Type: spec.PrimitiveType{RawName: "int"}},
+			expected: []any{int64(1), int64(2)},
+		},
+		{
+			name:     "Number enums",
+			options:  []string{"options=0.5|1"},
+			apiType:  spec.PrimitiveType{RawName: "float64"},
+			expected: []any{0.5, 1.0},
+		},
+		{
+			name:     "Boolean enums",
+			options:  []string{"options=true|false"},
+			apiType:  spec.PrimitiveType{RawName: "bool"},
+			expected: []any{true, false},
+		},
+		{
+			name:     "Interface enums",
+			options:  []string{"options=a|b"},
+			apiType:  spec.InterfaceType{RawName: "interface{}"},
+			expected: []any{"a", "b"},
 		},
 		{
 			name:     "Empty enums",
 			options:  []string{"options="},
+			apiType:  spec.PrimitiveType{RawName: "string"},
 			expected: []any{},
 		},
 		{
 			name:     "No enum option",
 			options:  []string{},
+			apiType:  spec.PrimitiveType{RawName: "string"},
 			expected: []any{},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := enumsValueFromOptions(tt.options)
+			result := enumsValueFromOptions(testingContext(t), tt.options, tt.apiType)
 			assert.Equal(t, tt.expected, result)
 		})
 	}

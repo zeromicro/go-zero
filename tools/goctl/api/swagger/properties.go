@@ -43,7 +43,7 @@ func propertiesFromType(ctx Context, tp apiSpec.Type) (spec.SchemaProperties, []
 				minimum, maximum, exclusiveMinimum, exclusiveMaximum = rangeValueFromOptions(jsonTag.Options)
 				example = exampleValueFromOptions(ctx, jsonTag.Options, member.Type)
 				defaultValue = defValueFromOptions(ctx, jsonTag.Options, member.Type)
-				enum = enumsValueFromOptions(jsonTag.Options)
+				enum = enumsValueFromOptions(ctx, jsonTag.Options, member.Type)
 			}
 
 			if required {

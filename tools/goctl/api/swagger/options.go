@@ -61,10 +61,11 @@ func rangeValueFromOptions(options []string) (minimum *float64, maximum *float64
 	return nil, nil, false, false
 }
 
-func enumsValueFromOptions(options []string) []any {
+func enumsValueFromOptions(ctx Context, options []string, apiType spec.Type) []any {
 	if len(options) == 0 {
 		return []any{}
 	}
+	tp := sampleTypeFromGoType(ctx, apiType)
 	for _, option := range options {
 		if strings.HasPrefix(option, enumFlag) {
 			val := option[8:]
@@ -73,7 +74,11 @@ func enumsValueFromOptions(options []string) []any {
 			})
 			var resp = make([]any, 0, len(fields))
 			for _, field := range fields {
-				resp = append(resp, field)
+				val := parseValue(field, tp)
+				if val == nil {
+					val = field
+				}
+				resp = append(resp, val)
 			}
 			return resp
 		}
@@ -101,25 +106,28 @@ func valueFromOptions(_ Context, options []string, key string, tp string) any {
 	}
 	for _, option := range options {
 		if strings.HasPrefix(option, key) {
-			s := option[len(key):]
-			switch tp {
-			case swaggerTypeInteger:
-				val, _ := strconv.ParseInt(s, 10, 64)
-				return val
-			case swaggerTypeBoolean:
-				val, _ := strconv.ParseBool(s)
-				return val
-			case swaggerTypeNumber:
-				val, _ := strconv.ParseFloat(s, 64)
-				return val
-			case swaggerTypeArray:
-				return s
-			case swaggerTypeString:
-				return s
-			default:
-				return nil
-			}
+			return parseValue(option[len(key):], tp)
 		}
 	}
 	return nil
+}
+
+func parseValue(s, tp string) any {
+	switch tp {
+	case swaggerTypeInteger:
+		val, _ := strconv.ParseInt(s, 10, 64)
+		return val
+	case swaggerTypeBoolean:
+		val, _ := strconv.ParseBool(s)
+		return val
+	case swaggerTypeNumber:
+		val, _ := strconv.ParseFloat(s, 64)
+		return val
+	case swaggerTypeArray:
+		return s
+	case swaggerTypeString:
+		return s
+	default:
+		return nil
+	}
 }
