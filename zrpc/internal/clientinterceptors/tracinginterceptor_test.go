@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	ztrace "github.com/zeromicro/go-zero/core/trace"
 	"github.com/zeromicro/go-zero/core/trace/tracetest"
 	"go.opentelemetry.io/otel/attribute"
@@ -17,8 +20,12 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.4.0"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 )
 
 func TestOpenTracingInterceptor(t *testing.T) {
@@ -187,6 +194,40 @@ func TestStreamTracingInterceptor_FinishWithNormalError(t *testing.T) {
 	<-cs.eventsDone
 }
 
+func TestStreamTracingInterceptor_FinishOnClientConnClose(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter(t)
+	listener := bufconn.Listen(1024 * 1024)
+	server := grpc.NewServer()
+	healthpb.RegisterHealthServer(server, health.NewServer())
+	t.Cleanup(server.Stop)
+	go func() {
+		_ = server.Serve(listener)
+	}()
+
+	conn, err := grpc.NewClient("passthrough:///health",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		}), grpc.WithStreamInterceptor(StreamTracingInterceptor))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream, err := healthpb.NewHealthClient(conn).Watch(ctx, &healthpb.HealthCheckRequest{})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.NoError(t, err)
+	require.Empty(t, exporter.GetSpans())
+
+	require.NoError(t, conn.Close())
+	require.Eventually(t, func() bool {
+		return len(exporter.GetSpans()) == 1
+	}, time.Second, time.Millisecond)
+	span := exporter.GetSpans()[0]
+	require.Contains(t, span.Attributes, ztrace.StatusCodeAttr(codes.Canceled))
+}
+
 func TestStreamTracingInterceptor_FinishWithGrpcError(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -337,7 +378,7 @@ func TestClientStream_RecvMsg(t *testing.T) {
 			stream := wrapClientStream(context.Background(), &mockedClientStream{
 				md:  nil,
 				err: test.err,
-			}, desc)
+			}, desc, nil)
 			assert.Equal(t, test.err, stream.RecvMsg(nil))
 		})
 	}
@@ -365,7 +406,7 @@ func TestClientStream_Header(t *testing.T) {
 			stream := wrapClientStream(context.Background(), &mockedClientStream{
 				md:  metadata.MD{},
 				err: test.err,
-			}, desc)
+			}, desc, nil)
 			_, err := stream.Header()
 			assert.Equal(t, test.err, err)
 		})
@@ -394,7 +435,7 @@ func TestClientStream_SendMsg(t *testing.T) {
 			stream := wrapClientStream(context.Background(), &mockedClientStream{
 				md:  metadata.MD{},
 				err: test.err,
-			}, desc)
+			}, desc, nil)
 			assert.Equal(t, test.err, stream.SendMsg(nil))
 		})
 	}
