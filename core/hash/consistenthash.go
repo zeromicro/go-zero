@@ -27,8 +27,7 @@ type (
 		replicas int
 		keys     []uint64
 		ring     map[uint64][]any
-		nodes    map[string]lang.PlaceholderType
-		counts   map[string]int
+		nodes    map[string]int
 		lock     sync.RWMutex
 	}
 )
@@ -52,8 +51,7 @@ func NewCustomConsistentHash(replicas int, fn Func) *ConsistentHash {
 		hashFunc: fn,
 		replicas: replicas,
 		ring:     make(map[uint64][]any),
-		nodes:    make(map[string]lang.PlaceholderType),
-		counts:   make(map[string]int),
+		nodes:    make(map[string]int),
 	}
 }
 
@@ -75,8 +73,7 @@ func (h *ConsistentHash) AddWithReplicas(node any, replicas int) {
 	h.lock.Lock()
 	defer h.lock.Unlock()
 	h.removeNodeLocked(nodeRepr)
-	h.addNode(nodeRepr)
-	h.counts[nodeRepr] = replicas
+	h.nodes[nodeRepr] = replicas
 
 	for i := 0; i < replicas; i++ {
 		hash := h.hashFunc([]byte(nodeRepr + strconv.Itoa(i)))
@@ -135,11 +132,11 @@ func (h *ConsistentHash) Remove(node any) {
 }
 
 func (h *ConsistentHash) removeNodeLocked(nodeRepr string) {
-	if !h.containsNode(nodeRepr) {
+	replicas, ok := h.nodes[nodeRepr]
+	if !ok {
 		return
 	}
 
-	replicas := h.counts[nodeRepr]
 	for i := 0; i < replicas; i++ {
 		hash := h.hashFunc([]byte(nodeRepr + strconv.Itoa(i)))
 		index := sort.Search(len(h.keys), func(i int) bool {
@@ -151,8 +148,7 @@ func (h *ConsistentHash) removeNodeLocked(nodeRepr string) {
 		h.removeRingNode(hash, nodeRepr)
 	}
 
-	h.removeNode(nodeRepr)
-	delete(h.counts, nodeRepr)
+	delete(h.nodes, nodeRepr)
 }
 
 func (h *ConsistentHash) removeRingNode(hash uint64, nodeRepr string) {
@@ -169,19 +165,6 @@ func (h *ConsistentHash) removeRingNode(hash uint64, nodeRepr string) {
 			delete(h.ring, hash)
 		}
 	}
-}
-
-func (h *ConsistentHash) addNode(nodeRepr string) {
-	h.nodes[nodeRepr] = lang.Placeholder
-}
-
-func (h *ConsistentHash) containsNode(nodeRepr string) bool {
-	_, ok := h.nodes[nodeRepr]
-	return ok
-}
-
-func (h *ConsistentHash) removeNode(nodeRepr string) {
-	delete(h.nodes, nodeRepr)
 }
 
 func innerRepr(node any) string {

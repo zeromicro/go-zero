@@ -120,7 +120,7 @@ func TestConsistentHash_Remove(t *testing.T) {
 func TestConsistentHash_RemoveWithFewerReplicasKeepsOtherNodes(t *testing.T) {
 	ch := NewConsistentHash()
 	ch.AddWithReplicas("node", 1)
-	// node1's only replica has the same hash input as node's unused replica 1.
+	// Both "node1" + "0" and the unused "node" + "10" hash the string "node10".
 	ch.AddWithReplicas("node1", 1)
 
 	ch.Remove("node")
