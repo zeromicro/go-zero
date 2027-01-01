@@ -117,6 +117,19 @@ func TestConsistentHash_Remove(t *testing.T) {
 	}
 }
 
+func TestConsistentHash_RemoveWithFewerReplicasKeepsOtherNodes(t *testing.T) {
+	ch := NewConsistentHash()
+	ch.AddWithReplicas("node", 1)
+	// Both "node1" + "0" and the unused "node" + "10" hash the string "node10".
+	ch.AddWithReplicas("node1", 1)
+
+	ch.Remove("node")
+
+	got, ok := ch.Get("key")
+	assert.True(t, ok)
+	assert.Equal(t, "node1", got)
+}
+
 func TestConsistentHash_RemoveInterface(t *testing.T) {
 	const key = "any"
 	ch := NewConsistentHash()
