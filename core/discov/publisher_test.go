@@ -193,11 +193,59 @@ func TestPublisher_keepAliveAsyncError(t *testing.T) {
 	cli := internal.NewMockEtcdClient(ctrl)
 	restore := setMockClient(cli)
 	defer restore()
-	cli.EXPECT().Ctx().AnyTimes()
+	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
 	cli.EXPECT().KeepAlive(gomock.Any(), id).Return(nil, errors.New("error"))
 	pub := NewPublisher(nil, "thekey", "thevalue")
 	pub.lease = id
 	assert.NotNil(t, pub.keepAliveAsync(cli))
+}
+
+func TestPublisher_keepAliveAsyncCancelsStreams(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		end  func(*Publisher)
+	}{
+		{name: "stop", end: (*Publisher).Stop},
+		{name: "pause", end: (*Publisher).Pause},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const lease clientv3.LeaseID = 1
+				var keepAliveCtx, watchCtx context.Context
+				clientCtx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				cli := internal.NewMockEtcdClient(gomock.NewController(t))
+				cli.EXPECT().Ctx().Return(clientCtx).AnyTimes()
+				cli.EXPECT().KeepAlive(gomock.Any(), lease).DoAndReturn(
+					func(ctx context.Context, _ clientv3.LeaseID) (<-chan *clientv3.LeaseKeepAliveResponse, error) {
+						keepAliveCtx = ctx
+						return nil, nil
+					})
+				cli.EXPECT().Watch(gomock.Any(), "service/1", gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ string, _ ...clientv3.OpOption) clientv3.WatchChan {
+						watchCtx = ctx
+						return nil
+					})
+				cli.EXPECT().Revoke(clientCtx, lease).Do(func(context.Context, clientv3.LeaseID) {
+					assert.ErrorIs(t, keepAliveCtx.Err(), context.Canceled)
+					assert.ErrorIs(t, watchCtx.Err(), context.Canceled)
+					assert.NoError(t, clientCtx.Err())
+				})
+
+				pub := NewPublisher(nil, "service", "addr")
+				pub.lease = lease
+				pub.fullKey = "service/1"
+				defer pub.Stop()
+				if !assert.NoError(t, pub.keepAliveAsync(cli)) {
+					return
+				}
+
+				tt.end(pub)
+				synctest.Wait()
+			})
+		})
+	}
 }
 
 func TestPublisher_keepAliveAsyncQuit(t *testing.T) {
@@ -211,7 +259,7 @@ func TestPublisher_keepAliveAsyncQuit(t *testing.T) {
 	cli.ActiveConnection()
 	restore := setMockClient(cli)
 	defer restore()
-	cli.EXPECT().Ctx().AnyTimes()
+	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
 	cli.EXPECT().KeepAlive(gomock.Any(), id)
 	// Add Watch expectation for the new watch mechanism
 	watchChan := make(<-chan clientv3.WatchResponse)
@@ -235,7 +283,7 @@ func TestPublisher_keepAliveAsyncPause(t *testing.T) {
 	cli := internal.NewMockEtcdClient(ctrl)
 	restore := setMockClient(cli)
 	defer restore()
-	cli.EXPECT().Ctx().AnyTimes()
+	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
 	cli.EXPECT().KeepAlive(gomock.Any(), id)
 	// Add Watch expectation for the new watch mechanism
 	watchChan := make(<-chan clientv3.WatchResponse)
@@ -261,7 +309,7 @@ func TestPublisher_keepAliveAsyncKeyDeletion(t *testing.T) {
 	cli := internal.NewMockEtcdClient(ctrl)
 	restore := setMockClient(cli)
 	defer restore()
-	cli.EXPECT().Ctx().AnyTimes()
+	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
 	cli.EXPECT().KeepAlive(gomock.Any(), id)
 
 	// Create a watch channel that will send a delete event
@@ -314,7 +362,7 @@ func TestPublisher_keepAliveAsyncKeyDeletionPutError(t *testing.T) {
 	cli := internal.NewMockEtcdClient(ctrl)
 	restore := setMockClient(cli)
 	defer restore()
-	cli.EXPECT().Ctx().AnyTimes()
+	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
 	cli.EXPECT().KeepAlive(gomock.Any(), id)
 
 	// Create a watch channel that will send a delete event
@@ -384,7 +432,7 @@ func TestPublisher_keepAliveAsync(t *testing.T) {
 	cli.ActiveConnection()
 	restore := setMockClient(cli)
 	defer restore()
-	cli.EXPECT().Ctx().AnyTimes()
+	cli.EXPECT().Ctx().Return(context.Background()).AnyTimes()
 	cli.EXPECT().KeepAlive(gomock.Any(), id)
 	// Add Watch expectation for the new watch mechanism
 	watchChan := make(<-chan clientv3.WatchResponse)

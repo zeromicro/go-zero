@@ -1,6 +1,7 @@
 package discov
 
 import (
+	"context"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/discov/internal"
@@ -119,18 +120,22 @@ func (p *Publisher) doRegister() (internal.EtcdClient, error) {
 }
 
 func (p *Publisher) keepAliveAsync(cli internal.EtcdClient) error {
-	ch, err := cli.KeepAlive(cli.Ctx(), p.lease)
+	ctx, cancel := context.WithCancel(cli.Ctx())
+	ch, err := cli.KeepAlive(ctx, p.lease)
 	if err != nil {
+		cancel()
 		return err
 	}
 
 	threading.GoSafe(func() {
-		wch := cli.Watch(cli.Ctx(), p.fullKey, clientv3.WithFilterPut())
+		defer cancel()
+		wch := cli.Watch(ctx, p.fullKey, clientv3.WithFilterPut())
 
 		for {
 			select {
 			case _, ok := <-ch:
 				if !ok {
+					cancel()
 					p.revoke(cli)
 					if err := p.doKeepAlive(); err != nil {
 						logc.Errorf(cli.Ctx(), "etcd publisher KeepAlive: %v", err)
@@ -140,6 +145,7 @@ func (p *Publisher) keepAliveAsync(cli internal.EtcdClient) error {
 
 			case c := <-wch:
 				if c.Err() != nil {
+					cancel()
 					logc.Errorf(cli.Ctx(), "etcd publisher watch: %v", c.Err())
 					if err := p.doKeepAlive(); err != nil {
 						logc.Errorf(cli.Ctx(), "etcd publisher KeepAlive: %v", err)
@@ -161,6 +167,7 @@ func (p *Publisher) keepAliveAsync(cli internal.EtcdClient) error {
 					}
 				}
 			case <-p.pauseChan:
+				cancel()
 				logc.Infof(cli.Ctx(), "paused etcd renew, key: %s, value: %s", p.key, p.value)
 				p.revoke(cli)
 				select {
@@ -173,6 +180,7 @@ func (p *Publisher) keepAliveAsync(cli internal.EtcdClient) error {
 					return
 				}
 			case <-p.quit.Done():
+				cancel()
 				p.revoke(cli)
 				return
 			}
