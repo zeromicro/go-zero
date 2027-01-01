@@ -42,6 +42,20 @@ func TestRpcClientConf(t *testing.T) {
 		assert.Error(t, err)
 	})
 
+	t.Run("missing config", func(t *testing.T) {
+		var conf RpcClientConf
+		_, err := conf.BuildTarget()
+		assert.ErrorContains(t, err, "one of Endpoints, Target or Etcd must be set")
+		assert.ErrorIs(t, err, conf.Etcd.Validate())
+	})
+
+	t.Run("etcd without key", func(t *testing.T) {
+		conf := NewEtcdClientConf([]string{"localhost:1234"}, "", "", "")
+		_, err := conf.BuildTarget()
+		assert.ErrorContains(t, err, "invalid Etcd in rpc client config")
+		assert.ErrorIs(t, err, conf.Etcd.Validate())
+	})
+
 	t.Run("default balancer name", func(t *testing.T) {
 		var conf RpcClientConf
 		err := zconf.FillDefault(&conf)

@@ -1,6 +1,7 @@
 package zrpc
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/discov"
@@ -97,7 +98,7 @@ func (cc RpcClientConf) BuildTarget() (string, error) {
 		return cc.Target, nil
 	}
 
-	if err := cc.Etcd.Validate(); err != nil {
+	if err := cc.validateTarget(); err != nil {
 		return "", err
 	}
 
@@ -117,4 +118,29 @@ func (cc RpcClientConf) BuildTarget() (string, error) {
 // HasCredential checks if there is a credential in config.
 func (cc RpcClientConf) HasCredential() bool {
 	return len(cc.App) > 0 && len(cc.Token) > 0
+}
+
+// hasTarget checks if any of the settings to locate the rpc server is given.
+func (cc RpcClientConf) hasTarget() bool {
+	return len(cc.Endpoints) > 0 || len(cc.Target) > 0 ||
+		len(cc.Etcd.Hosts) > 0 || len(cc.Etcd.Key) > 0
+}
+
+// validateTarget checks if the settings are enough to locate the rpc server.
+func (cc RpcClientConf) validateTarget() error {
+	if len(cc.Endpoints) > 0 || len(cc.Target) > 0 {
+		return nil
+	}
+
+	err := cc.Etcd.Validate()
+	if err == nil {
+		return nil
+	}
+
+	if !cc.hasTarget() {
+		return fmt.Errorf("rpc client config is missing or empty, "+
+			"one of Endpoints, Target or Etcd must be set: %w", err)
+	}
+
+	return fmt.Errorf("invalid Etcd in rpc client config: %w", err)
 }
