@@ -788,6 +788,40 @@ func TestCustomUnmarshalerStructRequest(t *testing.T) {
 	assert.Equal(t, "hello", v.Foo.Name)
 }
 
+type messageContent struct {
+	Text  string
+	Parts []struct {
+		Text string `json:"text"`
+	}
+}
+
+func (c *messageContent) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &c.Text)
+	}
+	return json.Unmarshal(data, &c.Parts)
+}
+
+func TestParseCustomUnmarshalerValueField(t *testing.T) {
+	var req struct {
+		Messages []struct {
+			Content messageContent `json:"content"`
+		} `json:"messages"`
+	}
+
+	body := `{"messages":[{"content":"say \"hello\""},{"content":[{"text":"one"},{"text":"two"}]}]}`
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	r.Header.Set(ContentType, JsonContentType)
+
+	if assert.NoError(t, Parse(r, &req)) && assert.Len(t, req.Messages, 2) {
+		assert.Equal(t, `say "hello"`, req.Messages[0].Content.Text)
+		if parts := req.Messages[1].Content.Parts; assert.Len(t, parts, 2) {
+			assert.Equal(t, "one", parts[0].Text)
+			assert.Equal(t, "two", parts[1].Text)
+		}
+	}
+}
+
 func TestParseJsonStringRequest(t *testing.T) {
 	type GoodsInfo struct {
 		Sku int64 `json:"sku,optional"`
