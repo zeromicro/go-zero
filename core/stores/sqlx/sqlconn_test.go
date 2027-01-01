@@ -11,10 +11,12 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/core/breaker"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/logx/logtest"
 	"github.com/zeromicro/go-zero/core/stores/dbtest"
+	"github.com/zeromicro/go-zero/core/syncx"
 	"github.com/zeromicro/go-zero/core/trace/tracetest"
 )
 
@@ -26,9 +28,8 @@ func init() {
 
 func TestSqlConn(t *testing.T) {
 	me := tracetest.NewInMemoryExporter(t)
-	mock, err := buildConn()
-	assert.Nil(t, err)
-	mock.ExpectExec("any")
+	mock := newMockConn(t)
+	mock.ExpectPrepare("any").WillReturnError(assert.AnError)
 	mock.ExpectQuery("any").WillReturnRows(sqlmock.NewRows([]string{"foo"}))
 	conn := NewMysql(mockedDatasource)
 	db, err := conn.RawDB()
@@ -143,18 +144,14 @@ func TestSqlConn_Errors(t *testing.T) {
 }
 
 func TestConfigSqlConn(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	assert.NotNil(t, db)
-	assert.NotNil(t, mock)
-	assert.Nil(t, err)
-	connManager.Inject(mockedDatasource, db)
-	mock.ExpectExec("any")
+	mock := newMockConn(t)
+	mock.ExpectPrepare("any").WillReturnError(assert.AnError)
 	mock.ExpectQuery("any").WillReturnRows(sqlmock.NewRows([]string{"foo"}))
 
 	conf := SqlConf{DataSource: mockedDatasource, DriverName: mysqlDriverName}
 	conn := MustNewConn(conf, withMysqlAcceptable())
 
-	_, err = conn.Exec("any", "value")
+	_, err := conn.Exec("any", "value")
 	assert.NotNil(t, err)
 	_, err = conn.Prepare("any")
 	assert.NotNil(t, err)
@@ -167,11 +164,7 @@ func TestConfigSqlConn(t *testing.T) {
 }
 
 func TestConfigSqlConnStatement(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	assert.NotNil(t, db)
-	assert.NotNil(t, mock)
-	assert.Nil(t, err)
-	connManager.Inject(mockedDatasource, db)
+	mock := newMockConn(t)
 
 	mock.ExpectPrepare("any")
 	mock.ExpectExec("any").WillReturnResult(sqlmock.NewResult(2, 3))
@@ -214,11 +207,7 @@ func TestConfigSqlConnStatement(t *testing.T) {
 }
 
 func TestConfigSqlConnQuery(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	assert.NotNil(t, db)
-	assert.NotNil(t, mock)
-	assert.Nil(t, err)
-	connManager.Inject(mockedDatasource, db)
+	mock := newMockConn(t)
 
 	t.Run("QueryRow", func(t *testing.T) {
 		mock.ExpectQuery("any").WillReturnRows(sqlmock.NewRows([]string{"foo"}).AddRow("bar"))
@@ -268,18 +257,12 @@ func TestConfigSqlConnErr(t *testing.T) {
 		})
 	})
 	t.Run("on error", func(t *testing.T) {
-		db, mock, err := sqlmock.New()
-		assert.NotNil(t, db)
-		assert.NotNil(t, mock)
-		assert.Nil(t, err)
-		connManager.Inject(mockedDatasource, db)
-
 		conf := SqlConf{DataSource: mockedDatasource, DriverName: mysqlDriverName}
 		conn := MustNewConn(conf)
 		conn.(*commonSqlConn).connProv = func(ctx context.Context) (*sql.DB, error) {
 			return nil, errors.New("error")
 		}
-		_, err = conn.Prepare("any")
+		_, err := conn.Prepare("any")
 		assert.Error(t, err)
 	})
 }
@@ -450,9 +433,7 @@ func TestWithAcceptable(t *testing.T) {
 }
 
 func TestProvider(t *testing.T) {
-	defer func() {
-		_ = connManager.Close()
-	}()
+	isolateConnManager(t)
 
 	primaryDSN := "primary:password@tcp(127.0.0.1:3306)/primary_db"
 	replicasDSN := []string{
@@ -536,14 +517,33 @@ func TestProvider(t *testing.T) {
 	}
 }
 
-func buildConn() (mock sqlmock.Sqlmock, err error) {
-	_, err = connManager.GetResource(mockedDatasource, func() (io.Closer, error) {
-		var db *sql.DB
-		var err error
-		db, mock, err = sqlmock.New()
-		return db, err
+// Tests replacing the package-level connection manager must run serially.
+func isolateConnManager(t *testing.T) {
+	t.Helper()
+	previous := connManager
+	connManager = syncx.NewResourceManager()
+	t.Cleanup(func() {
+		current := connManager
+		connManager = previous
+		assert.NoError(t, current.Close())
 	})
-	return
+}
+
+func newMockConn(t *testing.T) sqlmock.Sqlmock {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+
+	// Cleanups run in reverse order: expect the close, close the manager, then verify.
+	t.Cleanup(func() {
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+	isolateConnManager(t)
+	connManager.Inject(mockedDatasource, db)
+	t.Cleanup(func() {
+		mock.ExpectClose()
+	})
+	return mock
 }
 
 type countedArg struct{ calls int }
