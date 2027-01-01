@@ -41,15 +41,15 @@ func (b *pickerBuilder) Build(info base.PickerBuildInfo) balancer.Picker {
 	}
 
 	conns := make(map[string]balancer.SubConn, len(readySCs))
-	hashRing := hash.NewCustomConsistentHash(defaultReplicaCount, hash.Hash)
+	nodes := make([]any, 0, len(readySCs))
 	for conn, connInfo := range readySCs {
 		addr := connInfo.Address.Addr
 		conns[addr] = conn
-		hashRing.Add(addr)
+		nodes = append(nodes, addr)
 	}
 
 	return &picker{
-		hashRing: hashRing,
+		hashRing: hash.NewConsistentHashWithNodes(defaultReplicaCount, hash.Hash, nodes),
 		conns:    conns,
 	}
 }

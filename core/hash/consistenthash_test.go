@@ -185,3 +185,46 @@ func newMockNode(addr string, id int) *mockNode {
 func (n *mockNode) String() string {
 	return n.addr
 }
+
+func TestNewConsistentHashWithNodes(t *testing.T) {
+	nodes := []any{newMockNode("a", 1), newMockNode("b", 2), newMockNode("a", 3)}
+	for _, fn := range []Func{nil, func(data []byte) uint64 { return uint64(data[len(data)-1]) }} {
+		want := NewCustomConsistentHash(150, fn)
+		for _, node := range nodes {
+			want.Add(node)
+		}
+		got := NewConsistentHashWithNodes(150, fn, nodes)
+		assert.Equal(t, want.keys, got.keys)
+		assert.Equal(t, want.ring, got.ring)
+		assert.Equal(t, want.nodes, got.nodes)
+		for i := range requestSize {
+			expected, _ := want.Get(i)
+			actual, ok := got.Get(i)
+			assert.True(t, ok)
+			assert.Same(t, expected, actual)
+		}
+	}
+}
+
+func BenchmarkConsistentHashBuild(b *testing.B) {
+	for _, size := range []int{200, 400, 800} {
+		nodes := make([]any, size)
+		for i := range nodes {
+			nodes[i] = "localhost:" + strconv.Itoa(8000+i)
+		}
+
+		b.Run(fmt.Sprintf("incremental/%d", size), func(b *testing.B) {
+			for b.Loop() {
+				h := NewConsistentHash()
+				for _, node := range nodes {
+					h.Add(node)
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("batch/%d", size), func(b *testing.B) {
+			for b.Loop() {
+				NewConsistentHashWithNodes(minReplicas, Hash, nodes)
+			}
+		})
+	}
+}
