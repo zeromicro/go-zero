@@ -3,9 +3,11 @@ package httpc
 import (
 	"context"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	nurl "net/url"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +177,35 @@ func TestDo_PtrFields(t *testing.T) {
 	assert.ErrorContains(t, err, `empty path variable "id"`)
 }
 
+func TestDo_SliceFields(t *testing.T) {
+	type Data struct {
+		Names []string  `form:"names"`
+		IDs   []int64   `form:"ids,optional"`
+		Rates []float64 `form:"rates,optional"`
+	}
+
+	var got Data
+	rt := router.NewRouter()
+	assert.Nil(t, rt.Handle(http.MethodGet, "/nodes",
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = Data{}
+			assert.Nil(t, httpx.Parse(r, &got))
+		})))
+	svr := httptest.NewServer(rt)
+	defer svr.Close()
+
+	for _, data := range []Data{
+		{Names: []string{"foo", "bar,baz"}, IDs: []int64{1, 2}, Rates: []float64{0.5, 1e21}},
+		{Names: []string{"foo"}, IDs: []int64{1}},
+		{Names: []string{"foo"}},
+	} {
+		resp, err := Do(context.Background(), http.MethodGet, svr.URL+"/nodes", data)
+		assert.Nil(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, data, got)
+	}
+}
+
 func TestFormatValue(t *testing.T) {
 	type recursive *recursive
 	var cycle recursive
@@ -210,6 +241,37 @@ func TestFormatValue(t *testing.T) {
 			value, ok := formatValue(test.value)
 			assert.Equal(t, test.expect, value)
 			assert.Equal(t, test.ok, ok)
+		})
+	}
+}
+
+func TestBuildFormQuery(t *testing.T) {
+	num := 1
+	ids := []int{1, 2}
+	var nilIDs *[]int
+
+	tests := []struct {
+		name   string
+		value  any
+		expect string
+	}{
+		{"int", num, "v=1"},
+		{"slice", []string{"foo", "", "b&r"}, "v=foo&v=&v=b%26r"},
+		{"slice pointer", &ids, "v=1&v=2"},
+		{"slice of pointers", []*int{&num, nil}, "v=1"},
+		{"slice of any", []any{num, "foo", nil}, "v=1&v=foo"},
+		{"slice of stringers", []time.Duration{time.Second, time.Minute}, "v=1s&v=1m0s"},
+		{"slice with methods", net.IPv4(127, 0, 0, 1), "v=127.0.0.1"},
+		{"array", [2]bool{true, false}, "v=true&v=false"},
+		{"empty slice", []string{}, ""},
+		{"nil slice pointer", nilIDs, ""},
+		{"nil", nil, ""},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			query := buildFormQuery(&nurl.URL{}, map[string]any{"v": test.value})
+			assert.Equal(t, test.expect, query)
 		})
 	}
 }
