@@ -39,6 +39,10 @@ func genUpdate(table Table, withCache, postgreSql bool) (
 	for _, key := range table.UniqueCacheKey {
 		keySet.Add(key.DataKeyExpression)
 		keyVariableSet.Add(key.KeyLeft)
+		// A lookup of the new value may have cached a not found placeholder.
+		newKeyLeft, newKeyExpression := key.newDataKey()
+		keySet.Add(newKeyExpression)
+		keyVariableSet.Add(newKeyLeft)
 	}
 	keys := keySet.Keys()
 	sort.Strings(keys)
