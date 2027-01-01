@@ -107,6 +107,14 @@ func genCacheKey(prefix string, db, table stringx.String, in []*parser.Field) Ke
 	}
 }
 
+// newDataKey returns the variable and the definition expression of the key for the data
+// to be updated which likes newUserKey := fmt.Sprintf("%s%v", cacheUserPrefix, newData.User)
+func (k Key) newDataKey() (string, string) {
+	keyLeft := "new" + stringx.From(k.KeyLeft).Title()
+	keyRight := strings.ReplaceAll(k.DataKeyRight, ", data.", ", newData.")
+	return keyLeft, fmt.Sprintf("%s := %s", keyLeft, keyRight)
+}
+
 // Title convert items into Title and return
 func (j Join) Title() Join {
 	var join Join
