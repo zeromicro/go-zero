@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zeromicro/go-zero/zrpc/resolver/internal/kube"
 	"google.golang.org/grpc/resolver"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +46,49 @@ func TestKubeBuilder_Build(t *testing.T) {
 		URL: *u,
 	}, nil, resolver.BuildOptions{})
 	assert.Error(t, err)
+}
+
+func TestKubeBuilder_BuildFormatsEndpointAddresses(t *testing.T) {
+	t.Cleanup(mockKubeConfig(t))
+	t.Cleanup(mockEndpointSliceEventHandler(t, nil))
+	oldNewClient := newKubeClient
+	t.Cleanup(func() { newKubeClient = oldNewClient })
+
+	newKubeClient = func(*rest.Config) (kubernetes.Interface, error) {
+		return k8sfake.NewSimpleClientset(
+			&discoveryv1.EndpointSlice{
+				ObjectMeta: v1.ObjectMeta{
+					Name:      "demo-rpc-ipv4",
+					Namespace: "dev",
+					Labels:    map[string]string{discoveryv1.LabelServiceName: "demo-rpc"},
+				},
+				AddressType: discoveryv1.AddressTypeIPv4,
+				Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.1"}}},
+			},
+			&discoveryv1.EndpointSlice{
+				ObjectMeta: v1.ObjectMeta{
+					Name:      "demo-rpc-ipv6",
+					Namespace: "dev",
+					Labels:    map[string]string{discoveryv1.LabelServiceName: "demo-rpc"},
+				},
+				AddressType: discoveryv1.AddressTypeIPv6,
+				Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"2001:db8::1"}}},
+			},
+		), nil
+	}
+
+	u, err := url.Parse("k8s://dev/demo-rpc:8080")
+	require.NoError(t, err)
+	cc := new(mockedClientConn)
+	var builder kubeBuilder
+	r, err := builder.Build(resolver.Target{URL: *u}, cc, resolver.BuildOptions{})
+	require.NoError(t, err)
+	t.Cleanup(r.Close)
+
+	assert.ElementsMatch(t, []resolver.Address{
+		{Addr: "192.0.2.1:8080"},
+		{Addr: "[2001:db8::1]:8080"},
+	}, cc.state.Addresses)
 }
 
 func TestKubeBuilder_BuildReturnsKubeClientError(t *testing.T) {

@@ -5,6 +5,8 @@ package internal
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
@@ -102,12 +104,13 @@ func (b *kubeBuilder) Build(target resolver.Target, cc resolver.ClientConn,
 		}
 	}
 
+	port := strconv.Itoa(svc.Port)
 	handler := kube.NewEventHandler(func(endpoints []string) {
 		endpoints = subset(endpoints, subsetSize)
 		addrs := make([]resolver.Address, 0, len(endpoints))
 		for _, val := range endpoints {
 			addrs = append(addrs, resolver.Address{
-				Addr: fmt.Sprintf("%s:%d", val, svc.Port),
+				Addr: net.JoinHostPort(val, port),
 			})
 		}
 
