@@ -32,7 +32,7 @@ func DoWithRetry(fn func() error, opts ...RetryOption) error {
 	}, opts...)
 }
 
-// DoWithRetryCtx runs fn up to three times by default, stopping on success.
+// DoWithRetryCtx runs fn up to three times by default, stopping on success or context cancellation.
 // fn retryCount indicates the current number of retries, starting from 0
 // Note that if the fn function accesses global variables outside the function
 // and performs modification operations, it is best to lock them,
@@ -57,6 +57,11 @@ func retry(ctx context.Context, fn func(context.Context, int) error, opts ...Ret
 
 	errChan := make(chan error, 1)
 	for i := 0; i < options.times; i++ {
+		if err := ctx.Err(); err != nil {
+			berr.Add(err)
+			return berr.Err()
+		}
+
 		go func() {
 			errChan <- fn(ctx, i)
 		}()
