@@ -531,12 +531,16 @@ func isolateConnManager(t *testing.T) {
 
 func newMockConn(t *testing.T) sqlmock.Sqlmock {
 	t.Helper()
-	isolateConnManager(t)
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
-	connManager.Inject(mockedDatasource, db)
+
+	// Cleanups run in reverse order: expect the close, close the manager, then verify.
 	t.Cleanup(func() {
 		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+	isolateConnManager(t)
+	connManager.Inject(mockedDatasource, db)
+	t.Cleanup(func() {
 		mock.ExpectClose()
 	})
 	return mock
