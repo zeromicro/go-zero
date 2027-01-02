@@ -67,7 +67,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 					ExclusiveMaximum: exclusiveMaximum,
 					Minimum:          minimum,
 					ExclusiveMinimum: exclusiveMinimum,
-					Enum:             enumsValueFromOptions(headerTag.Options),
+					Enum:             enumsValueFromOptions(ctx, headerTag.Options, member.Type),
 				},
 				SimpleSchema: spec.SimpleSchema{
 					Type:    sampleTypeFromGoType(ctx, member.Type),
@@ -92,7 +92,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 					ExclusiveMaximum: exclusiveMaximum,
 					Minimum:          minimum,
 					ExclusiveMinimum: exclusiveMinimum,
-					Enum:             enumsValueFromOptions(pathParameterTag.Options),
+					Enum:             enumsValueFromOptions(ctx, pathParameterTag.Options, member.Type),
 				},
 				SimpleSchema: spec.SimpleSchema{
 					Type:    sampleTypeFromGoType(ctx, member.Type),
@@ -118,7 +118,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 						ExclusiveMaximum: exclusiveMaximum,
 						Minimum:          minimum,
 						ExclusiveMinimum: exclusiveMinimum,
-						Enum:             enumsValueFromOptions(formTag.Options),
+						Enum:             enumsValueFromOptions(ctx, formTag.Options, member.Type),
 					},
 					SimpleSchema: spec.SimpleSchema{
 						Type:    sampleTypeFromGoType(ctx, member.Type),
@@ -141,7 +141,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 						ExclusiveMaximum: exclusiveMaximum,
 						Minimum:          minimum,
 						ExclusiveMinimum: exclusiveMinimum,
-						Enum:             enumsValueFromOptions(formTag.Options),
+						Enum:             enumsValueFromOptions(ctx, formTag.Options, member.Type),
 					},
 					SimpleSchema: spec.SimpleSchema{
 						Type:    sampleTypeFromGoType(ctx, member.Type),
@@ -177,7 +177,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 					ExclusiveMaximum:     exclusiveMaximum,
 					Minimum:              minimum,
 					ExclusiveMinimum:     exclusiveMinimum,
-					Enum:                 enumsValueFromOptions(jsonTag.Options),
+					Enum:                 enumsValueFromOptions(ctx, jsonTag.Options, member.Type),
 					AdditionalProperties: mapFromGoType(ctx, member.Type),
 				},
 			}
