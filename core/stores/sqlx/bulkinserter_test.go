@@ -129,9 +129,137 @@ func TestBulkInserterSuffix(t *testing.T) {
 func TestBulkInserterBadStatement(t *testing.T) {
 	dbtest.RunTest(t, func(db *sql.DB, mock sqlmock.Sqlmock) {
 		var conn mockedConn
-		_, err := NewBulkInserter(&conn, "foo")
-		assert.NotNil(t, err)
+		for _, stmt := range []string{
+			"foo",
+			"INSERT INTO users(name) VALUES (?",
+			"INSERT INTO users(name) VALUES (?, ?)",
+			"INSERT INTO users(name, age) VALUES (?)",
+		} {
+			_, err := NewBulkInserter(&conn, stmt)
+			assert.NotNil(t, err, stmt)
+		}
 	})
+}
+
+func TestBulkInserter_ParseStatement(t *testing.T) {
+	tests := []struct {
+		name   string
+		stmt   string
+		args   []any
+		expect string
+	}{
+		{
+			name:   "values in table name",
+			stmt:   "INSERT INTO key_values(k, v) VALUES (?, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO key_values(k, v) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "values in column name",
+			stmt:   "INSERT INTO config(default_values) VALUES (?)",
+			args:   []any{"a"},
+			expect: "INSERT INTO config(default_values) VALUES ('a'), ('a')",
+		},
+		{
+			name:   "lowercase keyword and table name starting with values",
+			stmt:   "insert into values_log(a) values (?)",
+			args:   []any{"a"},
+			expect: "insert into values_log(a) values ('a'), ('a')",
+		},
+		{
+			name:   "values as quoted names",
+			stmt:   "INSERT INTO `values`(`values`, `it's`) VALUES (?, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO `values`(`values`, `it's`) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "function without variables",
+			stmt:   "INSERT INTO users(name, created_at) VALUES (?, now()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+			args:   []any{"a"},
+			expect: "INSERT INTO users(name, created_at) VALUES ('a', now()), ('a', now()) ON DUPLICATE KEY UPDATE name=VALUES(name)",
+		},
+		{
+			name:   "function with several arguments",
+			stmt:   "INSERT INTO users(name, age) VALUES (concat(?, ', '), ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO users(name, age) VALUES (concat('a', ', '), 1), (concat('a', ', '), 1)",
+		},
+		{
+			name:   "comma in array",
+			stmt:   "INSERT INTO users(name, tags) VALUES (?, [?, 'x'])",
+			args:   []any{"a", "b"},
+			expect: "INSERT INTO users(name, tags) VALUES ('a', ['b', 'x']), ('a', ['b', 'x'])",
+		},
+		{
+			name:   "apostrophe in comment",
+			stmt:   "/* user's name */ INSERT INTO users(name) VALUES /* one */ (?)",
+			args:   []any{"a"},
+			expect: "/* user's name */ INSERT INTO users(name) VALUES ('a'), ('a')",
+		},
+		{
+			name:   "comma in comment before values",
+			stmt:   "INSERT INTO t(a,b) VALUES /* a, b */ (?, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO t(a,b) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "parenthesis in comment between values",
+			stmt:   "INSERT INTO t(a,b) VALUES (? /* (optional */, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO t(a,b) VALUES ('a' /* (optional */, 1), ('a' /* (optional */, 1)",
+		},
+		{
+			name:   "comments with keyword and columns",
+			stmt:   "/* values (x) */ INSERT INTO t(a /* c, d) */, b) VALUES (?, now())",
+			args:   []any{"a"},
+			expect: "/* values (x) */ INSERT INTO t(a /* c, d) */, b) VALUES ('a', now()), ('a', now())",
+		},
+		{
+			name:   "apostrophe in line comment",
+			stmt:   "-- user's name\nINSERT INTO t(a, b) VALUES (?, 'x')",
+			args:   []any{"a"},
+			expect: "-- user's name\nINSERT INTO t(a, b) VALUES ('a', 'x'), ('a', 'x')",
+		},
+		{
+			name:   "empty line comments",
+			stmt:   "--\n-- header\n--\nINSERT INTO t(a, b) VALUES (?, ?)",
+			args:   []any{"a", 1},
+			expect: "--\n-- header\n--\nINSERT INTO t(a, b) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "comma in line comment before values",
+			stmt:   "INSERT INTO t(a, b) VALUES --a, b\n(?, ?)",
+			args:   []any{"a", 1},
+			expect: "INSERT INTO t(a, b) VALUES ('a', 1), ('a', 1)",
+		},
+		{
+			name:   "comment marks in quotes",
+			stmt:   "INSERT INTO t(a, b, c) VALUES ('/*', ?, '*/')",
+			args:   []any{"a"},
+			expect: "INSERT INTO t(a, b, c) VALUES ('/*', 'a', '*/'), ('/*', 'a', '*/')",
+		},
+		{
+			name:   "escaped quote and parentheses in quotes",
+			stmt:   `INSERT INTO users(name, note) VALUES (?, '\')(')`,
+			args:   []any{"a"},
+			expect: `INSERT INTO users(name, note) VALUES ('a', '\')('), ('a', '\')(')`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var conn mockedConn
+			inserter, err := NewBulkInserter(&conn, test.stmt)
+			if !assert.NoError(t, err) {
+				return
+			}
+
+			assert.NoError(t, inserter.Insert(test.args...))
+			assert.NoError(t, inserter.Insert(test.args...))
+			inserter.Flush()
+			assert.Equal(t, test.expect, conn.query)
+		})
+	}
 }
 
 func TestBulkInserter_Update(t *testing.T) {

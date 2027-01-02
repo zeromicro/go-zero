@@ -3,6 +3,7 @@ package sqlx
 import (
 	"database/sql"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -15,10 +16,15 @@ import (
 const (
 	flushInterval = time.Second
 	maxBulkRows   = 1000
-	valuesKeyword = "values"
 )
 
-var emptyBulkStmt bulkStmt
+var (
+	emptyBulkStmt bulkStmt
+	// commentOrQuotedRegex matches comments and quoted strings or names.
+	commentOrQuotedRegex = regexp.MustCompile("(?s)/\\*.*?\\*/|--[^\n]*|#[ \t][^\n]*|'(?:\\\\.|[^'\\\\])*'|\"(?:\\\\.|[^\"\\\\])*\"|`(?:\\\\.|[^`\\\\])*`")
+	// valuesRegex matches the values keyword up to the opening parenthesis of the values.
+	valuesRegex = regexp.MustCompile("(?i)(\\bvalues\\b)[^(),'\"`]*\\(")
+)
 
 type (
 	// ResultHandler defines the method of result handlers.
@@ -152,18 +158,20 @@ func (in *dbInserter) RemoveAll() any {
 }
 
 func parseInsertStmt(stmt string) (bulkStmt, error) {
-	lower := strings.ToLower(stmt)
-	pos := strings.Index(lower, valuesKeyword)
-	if pos <= 0 {
+	masked := maskCommentsAndQuoted(stmt)
+	loc := valuesRegex.FindStringSubmatchIndex(masked)
+	if loc == nil || loc[0] == 0 {
 		return emptyBulkStmt, fmt.Errorf("bad sql: %q", stmt)
 	}
 
+	pos, keywordEnd, left := loc[0], loc[3], loc[1]-1
+
 	var columns int
-	right := strings.LastIndexByte(lower[:pos], ')')
+	right := strings.LastIndexByte(masked[:pos], ')')
 	if right > 0 {
-		left := strings.LastIndexByte(lower[:right], '(')
+		left := strings.LastIndexByte(masked[:right], '(')
 		if left > 0 {
-			values := lower[left+1 : right]
+			values := masked[left+1 : right]
 			values = stringx.Filter(values, func(r rune) bool {
 				return r == ' ' || r == '\t' || r == '\r' || r == '\n'
 			})
@@ -177,31 +185,59 @@ func parseInsertStmt(stmt string) (bulkStmt, error) {
 	var variables int
 	var valueFormat string
 	var suffix string
-	left := strings.IndexByte(lower[pos:], '(')
-	if left > 0 {
-		right = strings.IndexByte(lower[pos+left:], ')')
-		if right > 0 {
-			values := lower[pos+left : pos+left+right]
-			for _, x := range values {
-				if x == '?' {
-					variables++
-				}
-			}
-			valueFormat = stmt[pos+left : pos+left+right+1]
-			suffix = strings.TrimSpace(stmt[pos+left+right+1:])
-		}
+	size, count := scanValues(masked[left:])
+	if size > 0 {
+		valueFormat = stmt[left : left+size]
+		variables = strings.Count(valueFormat, "?")
+		suffix = strings.TrimSpace(stmt[left+size:])
 	}
 
 	if variables == 0 {
 		return emptyBulkStmt, fmt.Errorf("no variables: %q", stmt)
 	}
-	if columns > 0 && columns != variables {
+	if columns > 0 && columns != variables && columns != count {
 		return emptyBulkStmt, fmt.Errorf("columns and variables mismatch: %q", stmt)
 	}
 
 	return bulkStmt{
-		prefix:      stmt[:pos+len(valuesKeyword)],
+		prefix:      stmt[:keywordEnd],
 		valueFormat: valueFormat,
 		suffix:      suffix,
 	}, nil
+}
+
+// maskCommentsAndQuoted replaces comments with spaces and quoted parts with quotes,
+// so that their content is not parsed. The positions in the statement stay the same.
+func maskCommentsAndQuoted(stmt string) string {
+	return commentOrQuotedRegex.ReplaceAllStringFunc(stmt, func(s string) string {
+		if s[0] == '/' || s[0] == '-' || s[0] == '#' {
+			return strings.Repeat(" ", len(s))
+		}
+		return strings.Repeat("'", len(s))
+	})
+}
+
+// scanValues returns the size of the parenthesized values that s starts with,
+// and the number of values in it. The size is 0 if the parentheses are not closed.
+func scanValues(s string) (size, count int) {
+	var depth int
+	count = 1
+
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i + 1, count
+			}
+		case ',':
+			if depth == 1 {
+				count++
+			}
+		}
+	}
+
+	return 0, 0
 }
