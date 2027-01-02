@@ -9,11 +9,7 @@ import (
 	"sync"
 
 	"github.com/zeromicro/go-zero/core/mapping"
-)
-
-const (
-	tagIgnore = "-"
-	tagName   = "db"
+	"github.com/zeromicro/go-zero/core/stores/internal/sqlfield"
 )
 
 var (
@@ -34,43 +30,6 @@ type rowsScanner interface {
 	Scan(v ...any) error
 }
 
-func getTaggedFieldValueMap(v reflect.Value) (map[string]any, error) {
-	rt := mapping.Deref(v.Type())
-	size := rt.NumField()
-	result := make(map[string]any, size)
-
-	for i := 0; i < size; i++ {
-		field := rt.Field(i)
-		if field.Anonymous && mapping.Deref(field.Type).Kind() == reflect.Struct {
-			inner, err := getTaggedFieldValueMap(reflect.Indirect(v).Field(i))
-			if err != nil {
-				return nil, err
-			}
-
-			for key, val := range inner {
-				result[key] = val
-			}
-
-			continue
-		}
-
-		key := parseTagName(field)
-		if len(key) == 0 {
-			continue
-		}
-
-		valueField := reflect.Indirect(v).Field(i)
-		valueData, err := getValueInterface(valueField)
-		if err != nil {
-			return nil, err
-		}
-
-		result[key] = valueData
-	}
-
-	return result, nil
-}
-
 func getValueInterface(value reflect.Value) (any, error) {
 	if !value.CanAddr() || !value.Addr().CanInterface() {
 		return nil, ErrNotReadableValue
@@ -87,53 +46,15 @@ func isScanFailed(err error) bool {
 	return err != nil && !errors.Is(err, context.DeadlineExceeded)
 }
 
-func mapStructFieldsIntoSlice(v reflect.Value, columns []string, strict bool) ([]any, error) {
-	fields := unwrapFields(v)
-	if strict && len(columns) < len(fields) {
-		return nil, ErrNotMatchDestination
-	}
-
-	taggedMap, err := getTaggedFieldValueMap(v)
-	if err != nil {
-		return nil, err
-	}
-
-	values := make([]any, len(columns))
-	if len(taggedMap) == 0 {
-		if len(fields) < len(values) {
-			return nil, ErrNotMatchDestination
-		}
-
-		for i := 0; i < len(values); i++ {
-			valueField := fields[i]
-			valueData, err := getValueInterface(valueField)
-			if err != nil {
-				return nil, err
-			}
-
-			values[i] = valueData
-		}
-	} else {
-		for i, column := range columns {
-			if tagged, ok := taggedMap[column]; ok {
-				values[i] = tagged
-			} else {
-				var anonymous any
-				values[i] = &anonymous
-			}
-		}
-	}
-
-	return values, nil
-}
-
 // structLayout is shared by type. Only immutable index paths are cached;
 // column order and scan destinations belong to the current result set.
 type structLayout struct {
 	fields   [][]int
-	tagged   map[string][]int
+	columns  map[string][][]int
+	folded   map[string][]int
+	tagged   bool
 	pointers [][]int
-	fallback bool
+	err      error
 }
 
 var structLayouts sync.Map // reflect.Type -> *structLayout
@@ -143,7 +64,7 @@ func layoutFor(t reflect.Type) *structLayout {
 		return cached.(*structLayout)
 	}
 
-	layout := &structLayout{tagged: make(map[string][]int)}
+	layout := &structLayout{columns: make(map[string][][]int)}
 	if !layout.collect(t, nil, nil) {
 		return nil
 	}
@@ -160,25 +81,26 @@ func (l *structLayout) collect(t reflect.Type, prefix []int, parents []reflect.T
 	}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		tag := parseTagName(f)
-		// These fields have different visibility rules for tagged and
-		// positional scans. Leave them to the general mapper.
-		if !f.IsExported() || tag == tagIgnore {
-			l.fallback = true
+		tag := sqlfield.Tag(f)
+		if tag == "-" {
 			continue
 		}
-
 		path := append(slices.Clip(prefix), i)
 		ft := f.Type
-		if ft.Kind() == reflect.Ptr {
+		if ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
-			if ft.Kind() == reflect.Ptr {
-				l.fallback = true
-				continue
+		}
+		expand := sqlfield.Expand(f, ft, tag)
+		if !f.IsExported() && !expand {
+			if tag != "" {
+				l.err = ErrNotReadableValue
 			}
+			continue
+		}
+		if f.Type.Kind() == reflect.Pointer {
 			l.pointers = append(l.pointers, path)
 		}
-		if f.Anonymous && ft.Kind() == reflect.Struct {
+		if expand {
 			if !l.collect(ft, path, append(parents, t)) {
 				return false
 			}
@@ -187,39 +109,68 @@ func (l *structLayout) collect(t reflect.Type, prefix []int, parents []reflect.T
 
 		l.fields = append(l.fields, path)
 		if tag != "" {
-			l.tagged[tag] = path
+			l.tagged = true
+		} else {
+			tag = f.Name
+			// PostgreSQL folds unquoted Go field names to lower case.
+			// Only use this fallback for an unambiguous untagged name.
+			if l.folded == nil {
+				l.folded = make(map[string][]int)
+			}
+			key := strings.ToLower(tag)
+			if _, exists := l.folded[key]; exists {
+				l.folded[key] = nil
+			} else {
+				l.folded[key] = path
+			}
 		}
+		l.columns[tag] = append(l.columns[tag], path)
 	}
 	return true
 }
 
 // A rowBinder belongs to one scan. It never shares row addresses across queries.
 type rowBinder struct {
-	layout  *structLayout
-	paths   [][]int
-	values  []any
-	columns []string
-	strict  bool
+	layout *structLayout
+	paths  [][]int
+	values []any
+	err    error
 }
 
 func newRowBinder(t reflect.Type, columns []string, strict bool) rowBinder {
 	layout := layoutFor(t)
 	if layout == nil {
-		return rowBinder{}
+		return rowBinder{err: ErrUnsupportedValueType}
 	}
-	if layout.fallback || (strict && len(columns) < len(layout.fields)) ||
-		(len(layout.tagged) == 0 && len(columns) > len(layout.fields)) {
-		return rowBinder{layout: layout, columns: columns, strict: strict}
+	if (strict && len(columns) < len(layout.fields)) ||
+		(!layout.tagged && len(columns) > len(layout.fields)) {
+		return rowBinder{err: ErrNotMatchDestination}
+	}
+	if layout.err != nil {
+		return rowBinder{err: layout.err}
 	}
 
 	values := make([]any, len(columns))
 	paths := layout.fields
-	if len(layout.tagged) != 0 {
+	if layout.tagged {
 		paths = make([][]int, len(columns))
-		for i, name := range columns {
-			paths[i] = layout.tagged[name]
-			if paths[i] == nil {
-				values[i] = new(any)
+		// Match repeated names from the right so a single occurrence still
+		// targets the last declared field, including in partial queries.
+		seen := make(map[string]int)
+		for i := len(columns) - 1; i >= 0; i-- {
+			name := columns[i]
+			matches := layout.columns[name]
+			switch len(matches) {
+			case 0:
+				paths[i] = layout.folded[name]
+				if paths[i] == nil {
+					values[i] = new(any)
+				}
+			case 1:
+				paths[i] = matches[0]
+			default:
+				paths[i] = matches[max(0, len(matches)-1-seen[name])]
+				seen[name]++
 			}
 		}
 	}
@@ -228,20 +179,21 @@ func newRowBinder(t reflect.Type, columns []string, strict bool) rowBinder {
 }
 
 func (b *rowBinder) bind(row reflect.Value) ([]any, error) {
-	if b.layout == nil {
-		return nil, ErrUnsupportedValueType
+	if b.err != nil {
+		return nil, b.err
 	}
-	if b.values == nil {
-		return mapStructFieldsIntoSlice(row, b.columns, b.strict)
-	}
-	// Match unwrapFields even for pointers omitted by a partial query.
+	// Initialize embedded pointers before traversing their children, even
+	// for fields omitted by a partial query.
 	for _, path := range b.layout.pointers {
 		field := row.FieldByIndex(path)
 		if field.IsNil() {
+			if !field.CanSet() {
+				return nil, ErrNotSettable
+			}
 			field.Set(reflect.New(field.Type().Elem()))
 		}
 	}
-	positional := len(b.layout.tagged) == 0
+	positional := !b.layout.tagged
 	for i := range b.values {
 		if b.paths[i] == nil {
 			continue
@@ -249,21 +201,16 @@ func (b *rowBinder) bind(row reflect.Value) ([]any, error) {
 		field := row.FieldByIndex(b.paths[i])
 		// Positional scans target the pointee, tagged scans the field itself.
 		if positional {
-			field = reflect.Indirect(field)
+			value, err := getValueInterface(reflect.Indirect(field))
+			if err != nil {
+				return nil, err
+			}
+			b.values[i] = value
+		} else {
+			b.values[i] = field.Addr().Interface()
 		}
-		b.values[i] = field.Addr().Interface()
 	}
 	return b.values, nil
-}
-
-func parseTagName(field reflect.StructField) string {
-	key := field.Tag.Get(tagName)
-	if len(key) == 0 {
-		return ""
-	}
-
-	options := strings.Split(key, ",")
-	return strings.TrimSpace(options[0])
 }
 
 func unmarshalRow(v any, scanner rowsScanner, strict bool) error {
@@ -386,34 +333,4 @@ func unmarshalRows(v any, scanner rowsScanner, strict bool) error {
 	default:
 		return ErrUnsupportedValueType
 	}
-}
-
-func unwrapFields(v reflect.Value) []reflect.Value {
-	var fields []reflect.Value
-	indirect := reflect.Indirect(v)
-
-	for i := 0; i < indirect.NumField(); i++ {
-		child := indirect.Field(i)
-		if !child.CanSet() {
-			continue
-		}
-
-		childType := indirect.Type().Field(i)
-		if parseTagName(childType) == tagIgnore {
-			continue
-		}
-
-		if child.Kind() == reflect.Ptr && child.IsNil() {
-			child.Set(reflect.New(child.Type().Elem()))
-		}
-
-		child = reflect.Indirect(child)
-		if child.Kind() == reflect.Struct && childType.Anonymous {
-			fields = append(fields, unwrapFields(child)...)
-		} else {
-			fields = append(fields, child)
-		}
-	}
-
-	return fields
 }
