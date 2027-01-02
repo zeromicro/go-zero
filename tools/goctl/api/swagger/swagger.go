@@ -214,6 +214,9 @@ func rangeMemberAndDo(ctx Context, structType apiSpec.Type, do func(tag *apiSpec
 
 	for _, field := range members {
 		tags, _ := apiSpec.Parse(field.Tag)
+		if header, err := tags.Get(tagHeader); err == nil {
+			header.Options = headerOptions(header.Options)
+		}
 		required := isRequired(ctx, tags)
 		do(tags, required, field)
 	}
@@ -239,30 +242,52 @@ func isRequired(ctx Context, tags *apiSpec.Tags) bool {
 	return false
 }
 
-// isHeaderRequired returns false if the header has a default value or is optional,
-// including optional=X, where it only depends on another header.
 func isHeaderRequired(options []string) bool {
-	var defaultValue string
-	for _, option := range headerOptions(options) {
-		key, val, _ := strings.Cut(option, "=")
-		switch strings.TrimSpace(key) {
-		case optionalFlag:
+	for _, option := range options {
+		key, _, _ := strings.Cut(option, "=")
+		if key == optionalFlag || key == "default" {
 			return false
-		case "default":
-			// Like core/mapping, let a later default replace or clear the previous one.
-			defaultValue = strings.TrimSpace(val)
 		}
 	}
-	return defaultValue == ""
+	return true
 }
 
-// structtag splits at every comma. Restore the option boundaries used by
-// core/mapping.parseSegments so grouped and escaped commas stay in values.
+// structtag splits at every comma. Restore the option boundaries once so
+// requiredness, validation and examples all use the same header values.
 func headerOptions(parts []string) []string {
+	var options []string
+	var def, enum string
+	for _, option := range splitHeaderSegments(strings.Join(parts, ",")) {
+		key, value, found := strings.Cut(option, "=")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		switch key {
+		case "default":
+			def = value
+		case "options":
+			enum = value
+		default:
+			if found {
+				option = key + "=" + value
+			}
+			options = append(options, option)
+		}
+	}
+	// core/mapping uses the last value, including an empty value that clears it.
+	if def != "" {
+		options = append(options, defFlag+def)
+	}
+	if enum != "" {
+		options = append(options, enumFlag+enum)
+	}
+	return options
+}
+
+// Match grouping and escaping in core/mapping.parseSegments.
+func splitHeaderSegments(value string) []string {
 	var options []string
 	var buf strings.Builder
 	var grouped, escaped bool
-	for _, ch := range strings.Join(parts, ",") {
+	for _, ch := range value {
 		switch {
 		case escaped:
 			escaped = false
@@ -274,14 +299,14 @@ func headerOptions(parts []string) []string {
 		case ch == ']' || ch == ')':
 			grouped = false
 		case ch == ',' && !grouped:
-			options = append(options, buf.String())
+			options = append(options, strings.TrimSpace(buf.String()))
 			buf.Reset()
 			continue
 		}
 		buf.WriteRune(ch)
 	}
 	if buf.Len() > 0 {
-		options = append(options, buf.String())
+		options = append(options, strings.TrimSpace(buf.String()))
 	}
 	return options
 }
