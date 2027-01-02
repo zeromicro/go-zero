@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -177,4 +178,43 @@ func (m mockedReader) Close() error {
 
 func (m mockedReader) Read(_ []byte) (n int, err error) {
 	return 0, errors.New("dummy")
+}
+
+type countingBody struct {
+	*strings.Reader
+	closes int
+}
+
+func (b *countingBody) Close() error {
+	b.closes++
+	return nil
+}
+
+func TestParseClosesBodyOnce(t *testing.T) {
+	for _, test := range []struct {
+		name, number, body string
+		wantErr            bool
+	}{
+		{"invalid header", "invalid", "{}", true},
+		{"invalid body", "1", "{", true},
+		{"success", "1", "{}", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := &countingBody{Reader: strings.NewReader(test.body)}
+			resp := &http.Response{
+				Header: http.Header{"Number": {test.number}, header.ContentType: {header.ContentTypeJson}},
+				Body:   body,
+			}
+			var val struct {
+				Number int `header:"Number"`
+			}
+			err := Parse(resp, &val)
+			if test.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, 1, body.closes)
+		})
+	}
 }
