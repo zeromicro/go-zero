@@ -26,11 +26,17 @@ type (
 	// CacheOption defines the method to customize a Cache.
 	CacheOption func(cache *Cache)
 
+	cacheEntry struct {
+		value   any
+		version uint64
+	}
+
 	// A Cache object is an in-memory cache.
 	Cache struct {
 		name           string
 		lock           sync.Mutex
-		data           map[string]any
+		data           map[string]cacheEntry
+		version        uint64
 		expire         time.Duration
 		timingWheel    *TimingWheel
 		lruCache       lru
@@ -43,7 +49,7 @@ type (
 // NewCache returns a Cache with given expire.
 func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
 	cache := &Cache{
-		data:           make(map[string]any),
+		data:           make(map[string]cacheEntry),
 		expire:         expire,
 		lruCache:       emptyLruCache,
 		barrier:        syncx.NewSingleFlight(),
@@ -59,14 +65,7 @@ func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
 	}
 	cache.stats = newCacheStat(cache.name, cache.size)
 
-	timingWheel, err := NewTimingWheel(time.Second, slots, func(k, v any) {
-		key, ok := k.(string)
-		if !ok {
-			return
-		}
-
-		cache.Del(key)
-	})
+	timingWheel, err := NewTimingWheel(time.Second, slots, cache.expireEntry)
 	if err != nil {
 		return nil, err
 	}
@@ -78,14 +77,22 @@ func NewCache(expire time.Duration, opts ...CacheOption) (*Cache, error) {
 // Del deletes the item with the given key from c.
 func (c *Cache) Del(key string) {
 	c.lock.Lock()
+	defer c.lock.Unlock()
 	delete(c.data, key)
 	c.lruCache.remove(key)
-	c.lock.Unlock()
-
-	// RemoveTimer is called outside the lock to avoid performance impact from this
-	// potentially time-consuming operation. Data integrity is maintained by lruCache,
-	// which will eventually evict any remaining entries when capacity is exceeded.
 	c.timingWheel.RemoveTimer(key)
+}
+
+func (c *Cache) expireEntry(k, v any) {
+	key := k.(string)
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	// A timer may have fired before a newer write, but its callback runs asynchronously.
+	if entry, ok := c.data[key]; ok && entry.version == v.(uint64) {
+		delete(c.data, key)
+		c.lruCache.remove(key)
+	}
 }
 
 // Get returns the item with the given key from c.
@@ -107,18 +114,15 @@ func (c *Cache) Set(key string, value any) {
 
 // SetWithExpire sets value into c with key and expire with the given value.
 func (c *Cache) SetWithExpire(key string, value any, expire time.Duration) {
-	c.lock.Lock()
-	_, ok := c.data[key]
-	c.data[key] = value
-	c.lruCache.add(key)
-	c.lock.Unlock()
-
 	expiry := c.unstableExpiry.AroundDuration(expire)
-	if ok {
-		c.timingWheel.MoveTimer(key, expiry)
-	} else {
-		c.timingWheel.SetTimer(key, value, expiry)
-	}
+	c.lock.Lock()
+	defer c.lock.Unlock()
+
+	// Keep the timer and data in write order, even when the old timer has already fired.
+	c.version++
+	c.data[key] = cacheEntry{value: value, version: c.version}
+	c.lruCache.add(key)
+	c.timingWheel.SetTimer(key, c.version, expiry)
 }
 
 // Take returns the item with the given key.
@@ -165,18 +169,20 @@ func (c *Cache) doGet(key string) (any, bool) {
 	c.lock.Lock()
 	defer c.lock.Unlock()
 
-	value, ok := c.data[key]
+	entry, ok := c.data[key]
 	if ok {
 		c.lruCache.add(key)
 	}
 
-	return value, ok
+	return entry.value, ok
 }
 
 func (c *Cache) onEvict(key string) {
-	// already locked
-	delete(c.data, key)
-	c.timingWheel.RemoveTimer(key)
+	// Explicit deletion and expiration already removed the entry.
+	if _, ok := c.data[key]; ok {
+		delete(c.data, key)
+		c.timingWheel.RemoveTimer(key)
+	}
 }
 
 func (c *Cache) size() int {
