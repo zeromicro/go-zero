@@ -13,7 +13,7 @@ func rangeValueFromOptions(options []string) (minimum *float64, maximum *float64
 		return nil, nil, false, false
 	}
 	for _, option := range options {
-		if strings.HasPrefix(option, rangeFlag) {
+		if strings.HasPrefix(option, rangeFlag) && len(option) > len(rangeFlag) {
 			val := option[6:]
 			start, end := val[0], val[len(val)-1]
 			if start != '[' && start != '(' {
@@ -59,6 +59,20 @@ func rangeValueFromOptions(options []string) (minimum *float64, maximum *float64
 		}
 	}
 	return nil, nil, false, false
+}
+
+func headerEnums(options []string) []any {
+	for _, option := range options {
+		if value, ok := strings.CutPrefix(option, enumFlag+"["); ok {
+			fields := splitHeaderSegments(strings.TrimSuffix(value, "]"))
+			enum := make([]any, len(fields))
+			for i, field := range fields {
+				enum[i] = field
+			}
+			return enum
+		}
+	}
+	return enumsValueFromOptions(options)
 }
 
 func enumsValueFromOptions(options []string) []any {

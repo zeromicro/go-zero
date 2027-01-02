@@ -67,7 +67,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 					ExclusiveMaximum: exclusiveMaximum,
 					Minimum:          minimum,
 					ExclusiveMinimum: exclusiveMinimum,
-					Enum:             enumsValueFromOptions(headerTag.Options),
+					Enum:             headerEnums(headerTag.Options),
 				},
 				SimpleSchema: spec.SimpleSchema{
 					Type:    sampleTypeFromGoType(ctx, member.Type),

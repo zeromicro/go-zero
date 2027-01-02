@@ -199,3 +199,31 @@ func createTestStruct(name string, hasJson bool) apiSpec.DefineStruct {
 		},
 	}
 }
+
+func TestParametersFromType_HeaderValues(t *testing.T) {
+	tests := []struct {
+		tag          string
+		enum         []any
+		def, example any
+	}{
+		{`header:"X-Lang,options=[en,optional,fr],default=en,default=fr"`, []any{"en", "optional", "fr"}, "fr", "fr"},
+		{`header:"X-Lang,options=en|fr,default=en,default="`, []any{"en", "fr"}, nil, nil},
+		{`header:"X-Lang,options=[en, fr],default=, default = en,example=fr"`, []any{"en", "fr"}, "en", "fr"},
+		{`header:"X-Lang,options=[a\\,b,c|d],default=a\\,b"`, []any{"a,b", "c|d"}, "a,b", "a,b"},
+		{`header:"X-Lang,options=en|fr,options=[de,es],default=es"`, []any{"de", "es"}, "es", "es"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.tag, func(t *testing.T) {
+			req := apiSpec.DefineStruct{RawName: "Request", Members: []apiSpec.Member{
+				{Name: "Lang", Type: apiSpec.PrimitiveType{RawName: "string"}, Tag: tt.tag},
+			}}
+			params := parametersFromType(testingContext(t), http.MethodGet, req)
+			if assert.Len(t, params, 1) {
+				assert.Equal(t, tt.enum, params[0].Enum)
+				assert.Equal(t, tt.def, params[0].Default)
+				assert.Equal(t, tt.example, params[0].Example)
+				assert.Equal(t, tt.def == nil, params[0].Required)
+			}
+		})
+	}
+}
