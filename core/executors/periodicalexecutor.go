@@ -3,12 +3,10 @@ package executors
 import (
 	"reflect"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/lang"
 	"github.com/zeromicro/go-zero/core/proc"
-	"github.com/zeromicro/go-zero/core/syncx"
 	"github.com/zeromicro/go-zero/core/threading"
 	"github.com/zeromicro/go-zero/core/timex"
 )
@@ -30,14 +28,12 @@ type (
 
 	// A PeriodicalExecutor is an executor that periodically execute tasks.
 	PeriodicalExecutor struct {
-		commander chan any
-		interval  time.Duration
-		container TaskContainer
-		waitGroup sync.WaitGroup
-		// avoid race condition on waitGroup when calling wg.Add/Done/Wait(...)
-		wgBarrier   syncx.Barrier
+		commander   chan any
+		interval    time.Duration
+		container   TaskContainer
 		confirmChan chan lang.PlaceholderType
-		inflight    int32
+		inflight    int // batches transferred from the container but not finished
+		idle        *sync.Cond
 		guarded     bool
 		newTicker   func(duration time.Duration) timex.Ticker
 		lock        sync.Mutex
@@ -56,9 +52,8 @@ func NewPeriodicalExecutor(interval time.Duration, container TaskContainer) *Per
 			return timex.NewTicker(d)
 		},
 	}
-	proc.AddShutdownListener(func() {
-		executor.Flush()
-	})
+	executor.idle = sync.NewCond(&executor.lock)
+	proc.AddShutdownListener(executor.Wait)
 
 	return executor
 }
@@ -73,11 +68,12 @@ func (pe *PeriodicalExecutor) Add(task any) {
 
 // Flush forces pe to execute tasks.
 func (pe *PeriodicalExecutor) Flush() bool {
-	pe.enterExecution()
 	return pe.executeTasks(func() any {
 		pe.lock.Lock()
 		defer pe.lock.Unlock()
-		return pe.container.RemoveAll()
+		tasks := pe.container.RemoveAll()
+		pe.inflight++
+		return tasks
 	}())
 }
 
@@ -91,9 +87,11 @@ func (pe *PeriodicalExecutor) Sync(fn func()) {
 // Wait waits the execution to be done.
 func (pe *PeriodicalExecutor) Wait() {
 	pe.Flush()
-	pe.wgBarrier.Guard(func() {
-		pe.waitGroup.Wait()
-	})
+	pe.lock.Lock()
+	defer pe.lock.Unlock()
+	for pe.inflight > 0 {
+		pe.idle.Wait()
+	}
 }
 
 func (pe *PeriodicalExecutor) addAndCheck(task any) (any, bool) {
@@ -108,8 +106,9 @@ func (pe *PeriodicalExecutor) addAndCheck(task any) (any, bool) {
 	}()
 
 	if pe.container.AddTask(task) {
-		atomic.AddInt32(&pe.inflight, 1)
-		return pe.container.RemoveAll(), true
+		tasks := pe.container.RemoveAll()
+		pe.inflight++
+		return tasks, true
 	}
 
 	return nil, false
@@ -129,8 +128,6 @@ func (pe *PeriodicalExecutor) backgroundFlush() {
 			select {
 			case vals := <-pe.commander:
 				commanded = true
-				atomic.AddInt32(&pe.inflight, -1)
-				pe.enterExecution()
 				pe.confirmChan <- lang.Placeholder
 				pe.executeTasks(vals)
 				last = timex.Now()
@@ -148,13 +145,12 @@ func (pe *PeriodicalExecutor) backgroundFlush() {
 }
 
 func (pe *PeriodicalExecutor) doneExecution() {
-	pe.waitGroup.Done()
-}
-
-func (pe *PeriodicalExecutor) enterExecution() {
-	pe.wgBarrier.Guard(func() {
-		pe.waitGroup.Add(1)
-	})
+	pe.lock.Lock()
+	defer pe.lock.Unlock()
+	pe.inflight--
+	if pe.inflight == 0 {
+		pe.idle.Broadcast()
+	}
 }
 
 func (pe *PeriodicalExecutor) executeTasks(tasks any) bool {
@@ -190,9 +186,9 @@ func (pe *PeriodicalExecutor) shallQuit(last time.Duration) (stop bool) {
 		return
 	}
 
-	// checking pe.inflight and setting pe.guarded should be locked together
+	// Checking for unfinished batches and clearing guarded must use the same lock.
 	pe.lock.Lock()
-	if atomic.LoadInt32(&pe.inflight) == 0 {
+	if pe.inflight == 0 {
 		pe.guarded = false
 		stop = true
 	}
