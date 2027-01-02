@@ -38,3 +38,27 @@ func TestLimitTeeReader(t *testing.T) {
 		assert.Equal(t, io.ErrClosedPipe, err)
 	}
 }
+
+type teeErrorWriter struct {
+	bytes.Buffer
+}
+
+func (w *teeErrorWriter) Write(p []byte) (int, error) {
+	n, _ := w.Buffer.Write(p)
+	return n, io.ErrClosedPipe
+}
+
+func TestLimitTeeReaderWriteErrorDoesNotExtendLimit(t *testing.T) {
+	var w teeErrorWriter
+	r := LimitTeeReader(bytes.NewBufferString("abcdef"), &w, 3)
+	buf := make([]byte, 3)
+
+	n, err := r.Read(buf)
+	assert.Equal(t, 3, n)
+	assert.ErrorIs(t, err, io.ErrClosedPipe)
+
+	n, err = r.Read(buf)
+	assert.NoError(t, err)
+	assert.Equal(t, "def", string(buf[:n]))
+	assert.Equal(t, "abc", w.String())
+}
