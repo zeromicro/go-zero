@@ -67,7 +67,7 @@ func (rw *RollingWindow[T, B]) Reduce(fn func(b B)) {
 	defer rw.lock.RUnlock()
 
 	var diff int
-	span := rw.span()
+	span := rw.span(timex.Now())
 	// ignore the current bucket, because of partial data
 	if span == 0 && rw.ignoreCurrent {
 		diff = rw.size - 1
@@ -80,8 +80,8 @@ func (rw *RollingWindow[T, B]) Reduce(fn func(b B)) {
 	}
 }
 
-func (rw *RollingWindow[T, B]) span() int {
-	offset := int(timex.Since(rw.lastTime) / rw.interval)
+func (rw *RollingWindow[T, B]) span(now time.Duration) int {
+	offset := int((now - rw.lastTime) / rw.interval)
 	if 0 <= offset && offset < rw.size {
 		return offset
 	}
@@ -90,7 +90,9 @@ func (rw *RollingWindow[T, B]) span() int {
 }
 
 func (rw *RollingWindow[T, B]) updateOffset() {
-	span := rw.span()
+	// Use the same instant for the offset and the bucket boundary, even if Reset takes time.
+	now := timex.Now()
+	span := rw.span(now)
 	if span <= 0 {
 		return
 	}
@@ -102,7 +104,6 @@ func (rw *RollingWindow[T, B]) updateOffset() {
 	}
 
 	rw.offset = (offset + span) % rw.size
-	now := timex.Now()
 	// align to interval time boundary
 	rw.lastTime = now - (now-rw.lastTime)%rw.interval
 }
