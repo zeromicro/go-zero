@@ -1,6 +1,9 @@
 package dartgen
 
-import "text/template"
+import (
+	"strings"
+	"text/template"
+)
 
 var funcMap = template.FuncMap{
 	"appendNullCoalescing":            appendNullCoalescing,
@@ -21,6 +24,7 @@ var funcMap = template.FuncMap{
 	"lowCamelCase":                    lowCamelCase,
 	"makeDartRequestUrlPath":          makeDartRequestUrlPath,
 	"normalizeHandlerName":            normalizeHandlerName,
+	"upperCase":                       strings.ToUpper,
 }
 
 const (
@@ -138,7 +142,7 @@ Future _apiRequest(String method, String path, dynamic data,
 			Function(Map<String, dynamic>)? ok,
 			Function(String)? fail,
 			Function? eventually}) async {
-		await _apiRequest('POST', path, data,
+		await apiRequest('POST', path, data,
 				header: header, ok: ok, fail: fail, eventually: eventually);
 	}
 
@@ -152,11 +156,17 @@ Future _apiRequest(String method, String path, dynamic data,
 			Function(Map<String, dynamic>)? ok,
 			Function(String)? fail,
 			Function? eventually}) async {
-		await _apiRequest('GET', path, null,
+		await apiRequest('GET', path, null,
 				header: header, ok: ok, fail: fail, eventually: eventually);
 	}
 
-	Future _apiRequest(String method, String path, dynamic data,
+	/// send request with the given method, for example PUT or DELETE
+	///
+	/// data: any request class that will be converted to json automatically
+	/// ok: is called when request succeeds
+	/// fail: is called when request fails
+	/// eventually: is always called after the nearby function returns
+	Future apiRequest(String method, String path, dynamic data,
 			{Map<String, String>? header,
 			Function(Map<String, dynamic>)? ok,
 			Function(String)? fail,
@@ -164,18 +174,13 @@ Future _apiRequest(String method, String path, dynamic data,
 		var tokens = await getTokens();
 		try {
 			var client = HttpClient();
-			HttpClientRequest r;
-			if (method == 'POST') {
-				r = await client.postUrl(Uri.parse(serverHost + path));
-			} else {
-				r = await client.getUrl(Uri.parse(serverHost + path));
-			}
+			var r = await client.openUrl(method, Uri.parse(serverHost + path));
 
       var strData = '';
 			if (data != null) {
 				strData = jsonEncode(data);
 			}
-			if (method == 'POST') {
+			if (method != 'GET') {
         r.headers.set('Content-Type', 'application/json; charset=utf-8');
         r.headers.set('Content-Length', utf8.encode(strData).length);
       }

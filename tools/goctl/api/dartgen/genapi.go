@@ -44,7 +44,7 @@ Future {{normalizeHandlerName .Handler}}(
     {Function({{with .ResponseType}}{{.Name}}{{end}})? ok,
     Function(String)? fail,
     Function? eventually}) async {
-  await api{{if eq .Method "get"}}Get{{else}}Post{{end}}({{makeDartRequestUrlPath $Route}},{{if ne .Method "get"}}request,{{end}}
+  await {{if eq .Method "get"}}apiGet({{else if eq .Method "post"}}apiPost({{else}}apiRequest('{{upperCase .Method}}', {{end}}{{makeDartRequestUrlPath $Route}},{{if ne .Method "get"}}{{if .RequestType}}request{{else}}null{{end}},{{end}}
   	 ok: (data) {
     if (ok != null) ok({{with .ResponseType}}{{.Name}}.fromJson(data){{end}});
   }, fail: fail, eventually: eventually);
