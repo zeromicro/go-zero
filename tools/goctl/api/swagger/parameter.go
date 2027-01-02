@@ -51,7 +51,7 @@ func parametersFromType(ctx Context, method string, tp apiSpec.Type) []spec.Para
 	)
 	rangeMemberAndDo(ctx, structType, func(tag *apiSpec.Tags, required bool, member apiSpec.Member) {
 		headerTag, _ := tag.Get(tagHeader)
-		hasHeader := headerTag != nil
+		hasHeader := headerTag != nil && headerTag.Name != "-"
 		pathParameterTag, _ := tag.Get(tagPath)
 		hasPathParameter := pathParameterTag != nil
 		formTag, _ := tag.Get(tagForm)
