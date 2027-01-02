@@ -23,9 +23,10 @@ const (
 )
 
 type EventHandler struct {
-	Status    *status.Status
-	writer    io.Writer
-	marshaler jsonpb.Marshaler
+	Status        *status.Status
+	writer        io.Writer
+	marshaler     jsonpb.Marshaler
+	wroteResponse bool
 }
 
 func NewEventHandler(writer io.Writer, resolver jsonpb.AnyResolver) *EventHandler {
@@ -53,7 +54,9 @@ func (h *EventHandler) OnReceiveHeaders(md metadata.MD) {
 func (h *EventHandler) OnReceiveResponse(message proto.Message) {
 	if err := h.marshaler.Marshal(h.writer, message); err != nil {
 		logx.Error(err)
+		return
 	}
+	h.wroteResponse = true
 }
 
 func (h *EventHandler) OnReceiveTrailers(status *status.Status, md metadata.MD) {
@@ -61,9 +64,17 @@ func (h *EventHandler) OnReceiveTrailers(status *status.Status, md metadata.MD) 
 	if ok {
 		for k, vs := range md {
 			header := defaultOutgoingTrailerMatcher(k)
+			if h.wroteResponse {
+				header = http.TrailerPrefix + header
+			}
 			for _, v := range vs {
 				w.Header().Add(header, v)
 			}
+		}
+		if h.wroteResponse && len(md) > 0 {
+			// Flush before returning so net/http doesn't infer a Content-Length
+			// for small responses and drop the late trailers.
+			_ = http.NewResponseController(w).Flush()
 		}
 	}
 
