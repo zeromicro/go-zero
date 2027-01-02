@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"strconv"
 	"strings"
@@ -6585,4 +6586,579 @@ type mockUnmarshalerWithError struct {
 
 func (m *mockUnmarshalerWithError) UnmarshalJSON(b []byte) error {
 	return errors.New("foo")
+}
+
+type mockTextStatus int
+
+func (s *mockTextStatus) UnmarshalText(b []byte) error {
+	switch string(b) {
+	case "active":
+		*s = 1
+		return nil
+	case "inactive":
+		*s = 2
+		return nil
+	default:
+		return fmt.Errorf("invalid status: %s", string(b))
+	}
+}
+
+type mockJSONFlag int
+
+func (f *mockJSONFlag) UnmarshalJSON(b []byte) error {
+	v, err := strconv.ParseBool(string(b))
+	if err != nil {
+		return err
+	}
+	*f = 2
+	if v {
+		*f = 1
+	}
+	return nil
+}
+
+type mockTriBool int
+
+const (
+	triUnset mockTriBool = iota
+	triTrue
+	triFalse
+	triNull
+)
+
+func (b *mockTriBool) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*b = triNull
+		return nil
+	}
+	v, err := strconv.ParseBool(string(data))
+	if err != nil {
+		return err
+	}
+	if v {
+		*b = triTrue
+	} else {
+		*b = triFalse
+	}
+	return nil
+}
+
+type mockCSVTags []string
+
+func (c *mockCSVTags) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		if s == "" {
+			*c = nil
+			return nil
+		}
+		*c = strings.Split(s, ",")
+		return nil
+	}
+
+	var list []string
+	if err := json.Unmarshal(b, &list); err != nil {
+		return err
+	}
+	*c = list
+	return nil
+}
+
+type mockCustomJSONMap map[string]int
+
+func (m *mockCustomJSONMap) UnmarshalJSON(b []byte) error {
+	var raw map[string]string
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	res := make(mockCustomJSONMap, len(raw))
+	for k, v := range raw {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return err
+		}
+		res[k] = n
+	}
+	*m = res
+	return nil
+}
+
+type mockDualUnmarshaler int
+
+func (d *mockDualUnmarshaler) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	if s != "ok" {
+		return errors.New("invalid json dual")
+	}
+	*d = 10
+	return nil
+}
+
+func (d *mockDualUnmarshaler) UnmarshalText(b []byte) error {
+	if string(b) != "ok" {
+		return errors.New("invalid text dual")
+	}
+	*d = 20
+	return nil
+}
+
+func TestUnmarshal_TextUnmarshalerSliceAndMap(t *testing.T) {
+	t.Run("slice of value TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Statuses []mockTextStatus `json:"statuses"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"statuses":["active","inactive"]}`), &v)
+		assert.NoError(t, err)
+		assert.Equal(t, []mockTextStatus{1, 2}, v.Statuses)
+	})
+
+	t.Run("slice of pointer and double pointer TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Statuses   []*mockTextStatus  `json:"statuses"`
+			StatusesPP []**mockTextStatus `json:"statuses_pp"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"statuses":["active",null,"inactive"],"statuses_pp":["active"]}`), &v)
+		assert.NoError(t, err)
+		if assert.Len(t, v.Statuses, 3) {
+			assert.NotNil(t, v.Statuses[0])
+			assert.Equal(t, mockTextStatus(1), *v.Statuses[0])
+			assert.Nil(t, v.Statuses[1])
+			assert.NotNil(t, v.Statuses[2])
+			assert.Equal(t, mockTextStatus(2), *v.Statuses[2])
+		}
+		if assert.Len(t, v.StatusesPP, 1) && assert.NotNil(t, v.StatusesPP[0]) && assert.NotNil(t, *v.StatusesPP[0]) {
+			assert.Equal(t, mockTextStatus(1), **v.StatusesPP[0])
+		}
+	})
+
+	t.Run("slice of TextUnmarshaler invalid element", func(t *testing.T) {
+		var v struct {
+			Statuses []mockTextStatus `json:"statuses"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"statuses":["active","unknown"]}`), &v)
+		assert.ErrorContains(t, err, "invalid status: unknown")
+	})
+
+	t.Run("nested slice and top-level slice of TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Matrix [][]mockTextStatus `json:"matrix"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"matrix":[["active"],["inactive"]]}`), &v)
+		assert.NoError(t, err)
+		assert.Equal(t, [][]mockTextStatus{{1}, {2}}, v.Matrix)
+
+		var top []mockTextStatus
+		err = UnmarshalJsonBytes([]byte(`["active","inactive"]`), &top)
+		assert.NoError(t, err)
+		assert.Equal(t, []mockTextStatus{1, 2}, top)
+	})
+
+	t.Run("slice from JSON string", func(t *testing.T) {
+		var v struct {
+			Statuses []mockTextStatus `json:"statuses"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"statuses":"[\"active\",\"inactive\"]"}`), &v)
+		assert.NoError(t, err)
+		assert.Equal(t, []mockTextStatus{1, 2}, v.Statuses)
+	})
+
+	t.Run("slice of net.IP and uuid.UUID and time.Time", func(t *testing.T) {
+		var v struct {
+			IPs   []net.IP    `json:"ips"`
+			UUIDs []uuid.UUID `json:"uuids"`
+			Times []time.Time `json:"times"`
+		}
+		body := `{
+			"ips": ["127.0.0.1", "::1"],
+			"uuids": ["6ba7b810-9dad-11d1-80b4-00c04fd430c8"],
+			"times": ["2026-12-30T12:00:00Z"]
+		}`
+		assert.NoError(t, UnmarshalJsonBytes([]byte(body), &v))
+		assert.Equal(t, []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}, v.IPs)
+		assert.Equal(t, []uuid.UUID{uuid.MustParse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")}, v.UUIDs)
+		expectedTime, err := time.Parse(time.RFC3339, "2026-12-30T12:00:00Z")
+		assert.NoError(t, err)
+		assert.Equal(t, []time.Time{expectedTime}, v.Times)
+	})
+
+	t.Run("map values implementing TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Statuses    map[string]mockTextStatus  `json:"statuses"`
+			StatusesPtr map[string]*mockTextStatus `json:"statuses_ptr"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"statuses":{"a":"active","b":"inactive"},"statuses_ptr":{"x":"active"}}`), &v)
+		assert.NoError(t, err)
+		assert.Equal(t, map[string]mockTextStatus{"a": 1, "b": 2}, v.Statuses)
+		if assert.NotNil(t, v.StatusesPtr["x"]) {
+			assert.Equal(t, mockTextStatus(1), *v.StatusesPtr["x"])
+		}
+	})
+
+	t.Run("form unmarshaler slice of TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Statuses []mockTextStatus `form:"statuses"`
+		}
+		u := NewUnmarshaler("form", WithStringValues(), WithOpaqueKeys(), WithFromArray())
+		err := u.Unmarshal(map[string]any{"statuses": []string{"active", "inactive"}}, &v)
+		assert.NoError(t, err)
+		assert.Equal(t, []mockTextStatus{1, 2}, v.Statuses)
+	})
+}
+
+func TestUnmarshal_NonStructJSONUnmarshaler(t *testing.T) {
+	t.Run("non-struct scalar JSONUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Enabled  mockJSONFlag   `json:"enabled"`
+			Disabled *mockJSONFlag  `json:"disabled"`
+			Deep     **mockJSONFlag `json:"deep"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"enabled":true,"disabled":false,"deep":true}`), &v)
+		assert.NoError(t, err)
+		assert.Equal(t, mockJSONFlag(1), v.Enabled)
+		if assert.NotNil(t, v.Disabled) {
+			assert.Equal(t, mockJSONFlag(2), *v.Disabled)
+		}
+		if assert.NotNil(t, v.Deep) && assert.NotNil(t, *v.Deep) {
+			assert.Equal(t, mockJSONFlag(1), **v.Deep)
+		}
+	})
+
+	t.Run("non-struct scalar JSONUnmarshaler rejects invalid underlying kind value", func(t *testing.T) {
+		var v struct {
+			Enabled mockJSONFlag `json:"enabled"`
+		}
+		err := UnmarshalJsonBytes([]byte(`{"enabled":7}`), &v)
+		assert.Error(t, err)
+		assert.Equal(t, mockJSONFlag(0), v.Enabled)
+	})
+
+	t.Run("slice and map of non-struct JSONUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Flags    []mockJSONFlag          `json:"flags"`
+			FlagsPtr []*mockJSONFlag         `json:"flags_ptr"`
+			FlagMap  map[string]mockJSONFlag `json:"flag_map"`
+		}
+		body := `{"flags":[true,false],"flags_ptr":[true,null,false],"flag_map":{"a":true,"b":false}}`
+		assert.NoError(t, UnmarshalJsonBytes([]byte(body), &v))
+		assert.Equal(t, []mockJSONFlag{1, 2}, v.Flags)
+		if assert.Len(t, v.FlagsPtr, 3) {
+			assert.Equal(t, mockJSONFlag(1), *v.FlagsPtr[0])
+			assert.Nil(t, v.FlagsPtr[1])
+			assert.Equal(t, mockJSONFlag(2), *v.FlagsPtr[2])
+		}
+		assert.Equal(t, map[string]mockJSONFlag{"a": 1, "b": 2}, v.FlagMap)
+
+		var badSlice struct {
+			Flags []mockJSONFlag `json:"flags"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"flags":[true,7]}`), &badSlice))
+
+		var badMap struct {
+			FlagMap map[string]mockJSONFlag `json:"flag_map"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"flag_map":{"a":7}}`), &badMap))
+	})
+
+	t.Run("slice from JSON string of JSONUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Flags []mockJSONFlag `json:"flags"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"flags":"[true,false]"}`), &v))
+		assert.Equal(t, []mockJSONFlag{1, 2}, v.Flags)
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"flags":"[true,7]"}`), &v))
+	})
+
+	t.Run("named slice type implementing json.Unmarshaler", func(t *testing.T) {
+		var v1 struct {
+			Tags mockCSVTags `json:"tags"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"tags":"a,b,c"}`), &v1))
+		assert.Equal(t, mockCSVTags{"a", "b", "c"}, v1.Tags)
+
+		var v2 struct {
+			Tags mockCSVTags `json:"tags"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"tags":["x","y"]}`), &v2))
+		assert.Equal(t, mockCSVTags{"x", "y"}, v2.Tags)
+
+		var v3 struct {
+			Tags mockCSVTags `json:"tags"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"tags":123}`), &v3))
+
+		// Missing required named slice field must still fail instead of invoking UnmarshalJSON("{}").
+		var vMissing struct {
+			Tags mockCSVTags `json:"tags"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{}`), &vMissing))
+
+		var vNested struct {
+			Lists []mockCSVTags `json:"lists"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"lists":["a,b",["c","d"]]}`), &vNested))
+		assert.Equal(t, []mockCSVTags{{"a", "b"}, {"c", "d"}}, vNested.Lists)
+	})
+
+	t.Run("json.RawMessage field and slice", func(t *testing.T) {
+		var v struct {
+			Obj   json.RawMessage   `json:"obj"`
+			Str   json.RawMessage   `json:"str"`
+			Items []json.RawMessage `json:"items"`
+		}
+		body := `{"obj":{"k":1},"str":"hello","items":[{"a":true},"x",42]}`
+		assert.NoError(t, UnmarshalJsonBytes([]byte(body), &v))
+		assert.Equal(t, json.RawMessage(`{"k":1}`), v.Obj)
+		assert.Equal(t, json.RawMessage(`"hello"`), v.Str)
+		assert.Equal(t, []json.RawMessage{
+			json.RawMessage(`{"a":true}`),
+			json.RawMessage(`"x"`),
+			json.RawMessage(`42`),
+		}, v.Items)
+	})
+
+	t.Run("named map type implementing json.Unmarshaler", func(t *testing.T) {
+		var v struct {
+			Counts mockCustomJSONMap `json:"counts"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"counts":{"a":"1","b":"2"}}`), &v))
+		assert.Equal(t, mockCustomJSONMap{"a": 1, "b": 2}, v.Counts)
+	})
+
+	t.Run("top-level non-struct JSONUnmarshaler", func(t *testing.T) {
+		var flag mockJSONFlag
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`true`), &flag))
+		assert.Equal(t, mockJSONFlag(1), flag)
+
+		var tags mockCSVTags
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`"a,b"`), &tags))
+		assert.Equal(t, mockCSVTags{"a", "b"}, tags)
+
+		var tagsArr mockCSVTags
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`["c","d"]`), &tagsArr))
+		assert.Equal(t, mockCSVTags{"c", "d"}, tagsArr)
+	})
+
+	t.Run("precedence: json.Unmarshaler over TextUnmarshaler for json key, TextUnmarshaler for form key", func(t *testing.T) {
+		var jsonTarget struct {
+			Val mockDualUnmarshaler `json:"val"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"val":"ok"}`), &jsonTarget))
+		assert.Equal(t, mockDualUnmarshaler(10), jsonTarget.Val)
+
+		var formTarget struct {
+			Val mockDualUnmarshaler `form:"val"`
+		}
+		formU := NewUnmarshaler("form", WithStringValues())
+		assert.NoError(t, formU.Unmarshal(map[string]any{"val": "ok"}, &formTarget))
+		assert.Equal(t, mockDualUnmarshaler(20), formTarget.Val)
+	})
+
+	t.Run("non-json tag key does not invoke json.Unmarshaler", func(t *testing.T) {
+		var v struct {
+			Enabled mockJSONFlag `key:"enabled"`
+		}
+		u := NewUnmarshaler(defaultKeyName)
+		assert.Error(t, u.Unmarshal(map[string]any{"enabled": true}, &v))
+	})
+
+	t.Run("marshal error and TextUnmarshaler non-string fallback", func(t *testing.T) {
+		var v struct {
+			Enabled mockJSONFlag `json:"enabled"`
+		}
+		assert.Error(t, UnmarshalJsonMap(map[string]any{"enabled": func() {}}, &v))
+
+		var s struct {
+			Status   mockTextStatus   `json:"status"`
+			Statuses []mockTextStatus `json:"statuses"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"status":1,"statuses":[2]}`), &s))
+		assert.Equal(t, mockTextStatus(1), s.Status)
+		assert.Equal(t, []mockTextStatus{2}, s.Statuses)
+
+		var badMap struct {
+			Statuses map[string]mockTextStatus `json:"statuses"`
+		}
+		assert.ErrorContains(t, UnmarshalJsonBytes([]byte(`{"statuses":{"a":"unknown"}}`), &badMap), "invalid status: unknown")
+	})
+
+	t.Run("struct embedding time.Time or *time.Time in slice and map does not hijack UnmarshalJSON", func(t *testing.T) {
+		type valueEmbed struct {
+			time.Time
+			Name string `json:"name"`
+		}
+		type ptrEmbed struct {
+			*time.Time
+			Name string `json:"name"`
+		}
+		var v struct {
+			Values    []valueEmbed          `json:"values"`
+			Ptrs      []ptrEmbed            `json:"ptrs"`
+			ValueMap  map[string]valueEmbed `json:"value_map"`
+			PtrMap    map[string]ptrEmbed   `json:"ptr_map"`
+			StrValues []valueEmbed          `json:"str_values"`
+		}
+		body := `{
+			"values": [{"name":"a"}],
+			"ptrs": [{"name":"b"}],
+			"value_map": {"k1":{"name":"c"}},
+			"ptr_map": {"k2":{"name":"d"}},
+			"str_values": "[{\"name\":\"e\"}]"
+		}`
+		assert.NotPanics(t, func() {
+			assert.NoError(t, UnmarshalJsonBytes([]byte(body), &v))
+		})
+		if assert.Len(t, v.Values, 1) {
+			assert.Equal(t, "a", v.Values[0].Name)
+		}
+		if assert.Len(t, v.Ptrs, 1) {
+			assert.Equal(t, "b", v.Ptrs[0].Name)
+			assert.True(t, v.Ptrs[0].Time.IsZero())
+		}
+		assert.Equal(t, "c", v.ValueMap["k1"].Name)
+		assert.Equal(t, "d", v.PtrMap["k2"].Name)
+		if assert.Len(t, v.StrValues, 1) {
+			assert.Equal(t, "e", v.StrValues[0].Name)
+		}
+	})
+
+	t.Run("null handling for tri-state bool, Flag, and json.RawMessage", func(t *testing.T) {
+		var tri struct {
+			Required mockTriBool            `json:"required"`
+			Optional mockTriBool            `json:"optional,optional"`
+			Omitted  mockTriBool            `json:"omitted,optional"`
+			Slice    []mockTriBool          `json:"slice"`
+			NullOnly []mockTriBool          `json:"null_only"`
+			StrSlice []mockTriBool          `json:"str_slice"`
+			Map      map[string]mockTriBool `json:"map"`
+		}
+		body := `{
+			"required": null,
+			"optional": null,
+			"slice": [true, null, false],
+			"null_only": [null],
+			"str_slice": "[true,null,false]",
+			"map": {"a": true, "b": null}
+		}`
+		assert.NoError(t, UnmarshalJsonBytes([]byte(body), &tri))
+		assert.Equal(t, triNull, tri.Required)
+		assert.Equal(t, triNull, tri.Optional)
+		assert.Equal(t, triUnset, tri.Omitted)
+		assert.Equal(t, []mockTriBool{triTrue, triNull, triFalse}, tri.Slice)
+		assert.Equal(t, []mockTriBool{triNull}, tri.NullOnly)
+		assert.Equal(t, []mockTriBool{triTrue, triNull, triFalse}, tri.StrSlice)
+		assert.Equal(t, map[string]mockTriBool{"a": triTrue, "b": triNull}, tri.Map)
+
+		// Non-pointer Flag rejects null everywhere (single field, slice, string slice, map, top-level).
+		var singleFlag struct {
+			Enabled mockJSONFlag `json:"enabled"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"enabled":null}`), &singleFlag))
+
+		var sliceFlag struct {
+			Flags []mockJSONFlag `json:"flags"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"flags":[true,null]}`), &sliceFlag))
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"flags":"[true,null]"}`), &sliceFlag))
+
+		var mapFlag struct {
+			Flags map[string]mockJSONFlag `json:"flags"`
+		}
+		assert.Error(t, UnmarshalJsonBytes([]byte(`{"flags":{"a":null}}`), &mapFlag))
+
+		var topFlag mockJSONFlag
+		assert.Error(t, UnmarshalJsonBytes([]byte(`null`), &topFlag))
+
+		// Pointer Flag accepts JSON null as nil without invoking UnmarshalJSON.
+		one := mockJSONFlag(1)
+		topFlagPtr := &one
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`null`), &topFlagPtr))
+		assert.Nil(t, topFlagPtr)
+
+		var optPtrFlag struct {
+			Enabled *mockJSONFlag `json:"enabled,optional"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"enabled":null}`), &optPtrFlag))
+		assert.Nil(t, optPtrFlag.Enabled)
+
+		// json.RawMessage preserves null in fields, slices, maps, and top-level.
+		var raw struct {
+			Field json.RawMessage            `json:"field"`
+			Slice []json.RawMessage          `json:"slice"`
+			Only  []json.RawMessage          `json:"only"`
+			Map   map[string]json.RawMessage `json:"map"`
+		}
+		rawBody := `{"field":null,"slice":[{"a":1},null,2],"only":[null],"map":{"k":null}}`
+		assert.NoError(t, UnmarshalJsonBytes([]byte(rawBody), &raw))
+		assert.Equal(t, json.RawMessage("null"), raw.Field)
+		assert.Equal(t, []json.RawMessage{
+			json.RawMessage(`{"a":1}`),
+			json.RawMessage("null"),
+			json.RawMessage("2"),
+		}, raw.Slice)
+		assert.Equal(t, []json.RawMessage{json.RawMessage("null")}, raw.Only)
+		assert.Equal(t, map[string]json.RawMessage{"k": json.RawMessage("null")}, raw.Map)
+
+		var topRaw json.RawMessage
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`null`), &topRaw))
+		assert.Equal(t, json.RawMessage("null"), topRaw)
+	})
+
+	t.Run("typed nil map does not invoke top-level UnmarshalJSON", func(t *testing.T) {
+		var tags mockCSVTags
+		assert.Equal(t, errTypeMismatch, UnmarshalJsonMap(nil, &tags))
+
+		var raw json.RawMessage
+		assert.Equal(t, errTypeMismatch, UnmarshalJsonMap(nil, &raw))
+	})
+
+	t.Run("map keys implementing TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Counts map[mockTextStatus]int `json:"counts"`
+		}
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{"counts":{"active":3,"inactive":5}}`), &v))
+		assert.Equal(t, map[mockTextStatus]int{1: 3, 2: 5}, v.Counts)
+
+		var bad struct {
+			Counts map[mockTextStatus]int `json:"counts"`
+		}
+		assert.ErrorContains(t, UnmarshalJsonBytes([]byte(`{"counts":{"unknown":3}}`), &bad), "invalid status: unknown")
+	})
+
+	t.Run("default and env with TextUnmarshaler", func(t *testing.T) {
+		var v struct {
+			Status   mockTextStatus `json:"status,default=active"`
+			EnvState mockTextStatus `json:"env_state,env=GO_ZERO_TEST_TEXT_STATUS"`
+		}
+		t.Setenv("GO_ZERO_TEST_TEXT_STATUS", "inactive")
+		assert.NoError(t, UnmarshalJsonBytes([]byte(`{}`), &v))
+		assert.Equal(t, mockTextStatus(1), v.Status)
+		assert.Equal(t, mockTextStatus(2), v.EnvState)
+
+		var badEnv struct {
+			EnvState mockTextStatus `json:"env_state,env=GO_ZERO_TEST_TEXT_STATUS_BAD"`
+		}
+		t.Setenv("GO_ZERO_TEST_TEXT_STATUS_BAD", "unknown")
+		assert.ErrorContains(t, UnmarshalJsonBytes([]byte(`{}`), &badEnv), "invalid status: unknown")
+	})
+
+	t.Run("anonymous pointer field and float32 nested pointer overflow", func(t *testing.T) {
+		type ExportedFlag = mockJSONFlag
+		var anon struct {
+			*ExportedFlag `json:"flag"`
+		}
+		assert.NotPanics(t, func() {
+			assert.NoError(t, UnmarshalJsonBytes([]byte(`{"flag":true}`), &anon))
+		})
+		if assert.NotNil(t, anon.ExportedFlag) {
+			assert.Equal(t, mockJSONFlag(1), *anon.ExportedFlag)
+		}
+
+		var overflow struct {
+			Val **float32 `key:"val"`
+		}
+		assert.Error(t, UnmarshalKey(map[string]any{"val": json.Number("3.5e38")}, &overflow))
+	})
 }
