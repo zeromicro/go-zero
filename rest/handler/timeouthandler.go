@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -29,6 +30,7 @@ const (
 )
 
 // TimeoutHandler returns the handler with given timeout.
+// Interrupting a blocked flush requires a writer that supports write deadlines.
 // If client closed request, code 499 will be logged.
 // Notice: even if canceled in server side, 499 will be logged as well.
 func TimeoutHandler(duration time.Duration) func(http.Handler) http.Handler {
@@ -105,9 +107,14 @@ func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(tw.wbuf.Bytes())
 	case <-ctx.Done():
+		// Flush holds mu across network I/O. Interrupt it before waiting for
+		// the lock, but leave the writer usable for an uncommitted timeout.
+		if tw.state.Swap(writerTimedOut) == writerFlushing {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now())
+		}
+
 		tw.mu.Lock()
 		defer tw.mu.Unlock()
-		tw.timedOut = true
 		// Flush already committed the response. A timeout body would corrupt the stream.
 		if tw.flushed {
 			return
@@ -126,6 +133,12 @@ func (h *timeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+const (
+	writerIdle int32 = iota
+	writerFlushing
+	writerTimedOut
+)
+
 type timeoutWriter struct {
 	w    http.ResponseWriter
 	h    http.Header
@@ -133,7 +146,7 @@ type timeoutWriter struct {
 	req  *http.Request
 
 	mu          sync.Mutex
-	timedOut    bool
+	state       atomic.Int32
 	wroteHeader bool
 	flushed     bool
 	code        int
@@ -151,10 +164,12 @@ func (tw *timeoutWriter) Flush() {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 
-	// The timeout response has been written, nothing more may go out.
-	if tw.timedOut {
+	// A timeout either prevents this flush or interrupts it. Never
+	// transition back to idle if the timeout won during the flush.
+	if !tw.state.CompareAndSwap(writerIdle, writerFlushing) {
 		return
 	}
+	defer tw.state.CompareAndSwap(writerFlushing, writerIdle)
 
 	header := tw.w.Header()
 	for k, v := range tw.h {
@@ -206,7 +221,7 @@ func (tw *timeoutWriter) Write(p []byte) (int, error) {
 	tw.mu.Lock()
 	defer tw.mu.Unlock()
 
-	if tw.timedOut {
+	if tw.state.Load() == writerTimedOut {
 		return 0, http.ErrHandlerTimeout
 	}
 
@@ -230,7 +245,7 @@ func (tw *timeoutWriter) writeHeaderLocked(code int) {
 	checkWriteHeaderCode(code)
 
 	switch {
-	case tw.timedOut:
+	case tw.state.Load() == writerTimedOut:
 		return
 	case tw.wroteHeader:
 		if tw.req != nil {

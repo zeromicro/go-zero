@@ -81,6 +81,10 @@ func (w *detailLoggedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, erro
 	return nil, nil, errors.New("server doesn't support hijacking")
 }
 
+func (w *detailLoggedResponseWriter) Unwrap() http.ResponseWriter {
+	return w.writer
+}
+
 func (w *detailLoggedResponseWriter) Write(bs []byte) (int, error) {
 	w.buf.Write(bs)
 	return w.writer.Write(bs)
