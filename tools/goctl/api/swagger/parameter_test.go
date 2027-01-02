@@ -118,6 +118,21 @@ func TestParametersFromType_ExampleField(t *testing.T) {
 	assert.EqualValues(t, int64(18), queryParam.SimpleSchema.Example, "form param example should be set")
 }
 
+func TestParametersFromType_IgnoredHeader(t *testing.T) {
+	req := apiSpec.DefineStruct{
+		RawName: "Request",
+		Members: []apiSpec.Member{
+			{
+				Name: "Internal",
+				Type: apiSpec.PrimitiveType{RawName: "string"},
+				Tag:  `header:"-"`,
+			},
+		},
+	}
+
+	assert.Empty(t, parametersFromType(testingContext(t), http.MethodGet, req))
+}
+
 func TestParametersFromType_Required(t *testing.T) {
 	tests := []struct {
 		name     string
