@@ -206,6 +206,9 @@ func TestParametersFromType_HeaderValues(t *testing.T) {
 		enum         []any
 		def, example any
 	}{
+		{`header:"X-Lang,options=[ ]"`, []any{}, nil, nil},
+		{`header:"X-Lang,options=[en, ]"`, []any{"en"}, nil, nil},
+		{`header:"X-Lang,options=[en, ,fr]"`, []any{"en", "", "fr"}, nil, nil},
 		{`header:"X-Lang,options=[en,optional,fr],default=en,default=fr"`, []any{"en", "optional", "fr"}, "fr", "fr"},
 		{`header:"X-Lang,options=en|fr,default=en,default="`, []any{"en", "fr"}, nil, nil},
 		{`header:"X-Lang,options=[en, fr],default=, default = en,example=fr"`, []any{"en", "fr"}, "en", "fr"},
