@@ -24,11 +24,12 @@ func (t *limitTeeReader) Read(p []byte) (n int, err error) {
 		if limit > t.n {
 			limit = t.n
 		}
+
+		// The source has advanced even if the write fails.
+		t.n -= limit
 		if n, err := t.w.Write(p[:limit]); err != nil {
 			return n, err
 		}
-
-		t.n -= limit
 	}
 
 	return
