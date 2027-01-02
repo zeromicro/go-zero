@@ -242,18 +242,18 @@ func isRequired(ctx Context, tags *apiSpec.Tags) bool {
 // isHeaderRequired returns false if the header has a default value or is optional,
 // including optional=X, where it only depends on another header.
 func isHeaderRequired(options []string) bool {
+	var defaultValue string
 	for _, option := range headerOptions(options) {
 		key, val, _ := strings.Cut(option, "=")
 		switch strings.TrimSpace(key) {
 		case optionalFlag:
 			return false
 		case "default":
-			if len(strings.TrimSpace(val)) > 0 {
-				return false
-			}
+			// Like core/mapping, let a later default replace or clear the previous one.
+			defaultValue = strings.TrimSpace(val)
 		}
 	}
-	return true
+	return defaultValue == ""
 }
 
 // structtag splits at every comma. Restore the option boundaries used by
