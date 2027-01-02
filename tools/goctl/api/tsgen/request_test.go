@@ -34,6 +34,11 @@ func TestRequestTemplate(t *testing.T) {
 			want: `GET /search?q=a%20b%26c&page=0&ids=1&ids=2`,
 		},
 		{
+			name: "get preserves colons in interpolated path values",
+			call: "get('/items/urn:abc', {page: 1})",
+			want: `GET /items/urn:abc?page=1`,
+		},
+		{
 			name: "get with headers",
 			call: "get('/secure', {}, {'X-Token': 'foo'})",
 			want: `GET /secure X-Token=foo`,

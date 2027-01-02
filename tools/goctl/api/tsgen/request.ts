@@ -43,20 +43,28 @@ export function genUrl(url: string, params: any) {
         url = url.replace(reg, params[k]);
     });
 
-    const path: Array<string> = [];
+    return appendQuery(url, params, ps);
+}
+
+function appendQuery(url: string, params: any, pathKeys: string[] = []) {
+    if (!params) {
+        return url;
+    }
+
+    const query: Array<string> = [];
     for (const key of Object.keys(params)) {
-        if (!ps.find((k) => k === key)) {
+        if (pathKeys.indexOf(key) === -1) {
             const values = Array.isArray(params[key]) ? params[key] : [params[key]];
             for (const value of values) {
                 // skip optional parameters that are not set
                 if (value !== undefined && value !== null) {
-                    path.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+                    query.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
                 }
             }
         }
     }
 
-    return url + (path.length > 0 ? `?${path.join('&')}` : '');
+    return url + (query.length > 0 ? `?${query.join('&')}` : '');
 }
 
 export async function request({
@@ -112,7 +120,7 @@ function api<T>(
 export const webapi = {
     // a GET request can't have a body, so it only takes query parameters and headers
     get<T>(url: string, params?: unknown, headers?: unknown): Promise<T> {
-        return request({method: 'get', url: genUrl(url, params), config: {headers}});
+        return request({method: 'get', url: appendQuery(url, params), config: {headers}});
     },
     delete<T>(url: string, req?: unknown, config?: unknown): Promise<T> {
         return api<T>('delete', url, req, config);
