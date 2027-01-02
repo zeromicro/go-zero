@@ -183,3 +183,29 @@ func TestRollingWindowDataRace(t *testing.T) {
 func elapse() {
 	time.Sleep(duration)
 }
+
+type slowResetBucket struct {
+	Bucket[int]
+}
+
+func (b *slowResetBucket) Reset() {
+	time.Sleep(time.Second)
+	b.Bucket.Reset()
+}
+
+func TestRollingWindowResetCrossesInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := NewRollingWindow[int](func() *slowResetBucket {
+			return new(slowResetBucket)
+		}, 2, time.Second)
+		r.Add(1)
+		time.Sleep(time.Second)
+		r.Add(2) // Reset advances the test clock by another interval.
+
+		var sum int
+		r.Reduce(func(b *slowResetBucket) {
+			sum += b.Sum
+		})
+		assert.Equal(t, 2, sum)
+	})
+}
