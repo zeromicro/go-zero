@@ -8,6 +8,8 @@ import (
 
 	"github.com/fullstorydev/grpcurl"
 	"github.com/golang/protobuf/jsonpb"
+	"github.com/golang/protobuf/proto"
+	"github.com/jhump/protoreflect/desc"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
 )
@@ -26,7 +28,7 @@ func NewRequestParser(r *http.Request, resolver jsonpb.AnyResolver) (grpcurl.Req
 
 	body, ok := getBody(r)
 	if !ok {
-		return buildJsonRequestParserFromMap(params, resolver)
+		return &paramRequestParser{data: params, resolver: resolver}, nil
 	}
 
 	if len(params) == 0 {
@@ -42,7 +44,50 @@ func NewRequestParser(r *http.Request, resolver jsonpb.AnyResolver) (grpcurl.Req
 		m[k] = v
 	}
 
-	return buildJsonRequestParserFromMap(m, resolver)
+	return &paramRequestParser{data: m, resolver: resolver}, nil
+}
+
+// Form values arrive as []string. Only Next knows whether the target field
+// expects a scalar or a list, including for dynamically loaded messages.
+type paramRequestParser struct {
+	data     map[string]any
+	resolver jsonpb.AnyResolver
+	parser   grpcurl.RequestParser
+}
+
+func (p *paramRequestParser) Next(msg proto.Message) error {
+	if p.parser == nil {
+		md, err := desc.LoadMessageDescriptorForMessage(msg)
+		if err != nil {
+			return err
+		}
+		for name, value := range p.data {
+			values, ok := value.([]string)
+			if !ok || len(values) != 1 {
+				continue
+			}
+			field := md.FindFieldByName(name)
+			if field == nil {
+				field = md.FindFieldByJSONName(name)
+			}
+			if field != nil && !field.IsRepeated() {
+				p.data[name] = values[0]
+			}
+		}
+		p.parser, err = buildJsonRequestParserFromMap(p.data, p.resolver)
+		if err != nil {
+			return err
+		}
+		p.data = nil
+	}
+	return p.parser.Next(msg)
+}
+
+func (p *paramRequestParser) NumRequests() int {
+	if p.parser == nil {
+		return 0
+	}
+	return p.parser.NumRequests()
 }
 
 func buildJsonRequestParserFromMap(data map[string]any, resolver jsonpb.AnyResolver) (
