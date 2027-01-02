@@ -199,3 +199,40 @@ func TestBulkInserter_UpdateStmt(t *testing.T) {
 
 	assert.Equal(t, int32(2), atomic.LoadInt32(&updated))
 }
+
+func TestBulkInserterConcurrentResultHandler(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	conn := &mockedConn{updateCallback: func(string, []any) {
+		close(started)
+		<-release
+	}}
+	inserter, err := NewBulkInserter(conn, "INSERT INTO t(id) VALUES (?)")
+	if !assert.NoError(t, err) {
+		return
+	}
+	var calls int
+	handler := func(sql.Result, error) {
+		calls++
+		inserter.SetResultHandler(nil)
+	}
+	inserter.SetResultHandler(handler)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		inserter.inserter.Execute([]string{"(1)"})
+	}()
+	<-started
+	close(release)
+	inserter.SetResultHandler(nil)
+	<-done
+	assert.LessOrEqual(t, calls, 1)
+
+	conn.updateCallback = nil
+	calls = 0
+	inserter.SetResultHandler(handler)
+	for range 2 {
+		inserter.inserter.Execute([]string{"(1)"})
+	}
+	assert.Equal(t, 1, calls)
+}
