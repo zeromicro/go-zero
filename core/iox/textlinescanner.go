@@ -30,7 +30,10 @@ func (scanner *TextLineScanner) Scan() bool {
 	}
 
 	line, err := scanner.reader.ReadString('\n')
-	scanner.line = strings.TrimRight(line, "\n")
+	scanner.line = line
+	if strings.HasSuffix(line, "\n") {
+		scanner.line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	}
 	if errors.Is(err, io.EOF) {
 		scanner.hasNext = false
 		return len(line) > 0
