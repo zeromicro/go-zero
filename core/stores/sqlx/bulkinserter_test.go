@@ -153,6 +153,42 @@ func TestBulkInserter_Update(t *testing.T) {
 	assert.NotNil(t, inserter.Insert("foo", "bar"))
 }
 
+func TestBulkInserter_KeepColons(t *testing.T) {
+	tests := []struct {
+		stmt   string
+		arg    any
+		expect string
+	}{
+		{
+			stmt:   "INSERT INTO t(n) VALUES(@n:=?)",
+			arg:    7,
+			expect: "INSERT INTO t(n) VALUES (@n:=7)",
+		},
+		{
+			stmt:   "INSERT INTO t(n) VALUES(?::jsonb)",
+			arg:    "a:$b",
+			expect: "INSERT INTO t(n) VALUES ('a:$b'::jsonb)",
+		},
+		{
+			stmt:   "INSERT INTO t VALUES('x:y$', ?)",
+			arg:    7,
+			expect: "INSERT INTO t VALUES ('x:y$', 7)",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.stmt, func(t *testing.T) {
+			var conn mockedConn
+			inserter, err := NewBulkInserter(&conn, test.stmt)
+			assert.Nil(t, err)
+			assert.Nil(t, inserter.Insert(test.arg))
+			inserter.Flush()
+			assert.Equal(t, test.expect, conn.query)
+			assert.Nil(t, conn.args)
+		})
+	}
+}
+
 func TestBulkInserter_UpdateStmt(t *testing.T) {
 	var updated int32
 	conn := mockedConn{

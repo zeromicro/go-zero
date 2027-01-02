@@ -11,6 +11,8 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/go-zero/core/breaker"
+	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/logx/logtest"
 	"github.com/zeromicro/go-zero/core/stores/dbtest"
 )
 
@@ -414,4 +416,56 @@ func (m mockedResult) LastInsertId() (int64, error) {
 
 func (m mockedResult) RowsAffected() (int64, error) {
 	return m.rowsAffected, nil
+}
+
+func TestLoggedStmtKeepsColons(t *testing.T) {
+	logx.SetLevel(logx.InfoLevel)
+	t.Cleanup(logx.Disable)
+	logs := logtest.NewCollector(t)
+
+	const (
+		query     = "update t set tags=$1::jsonb, n=@n:=$2"
+		formatted = "update t set tags='{}'::jsonb, n=@n:=7"
+	)
+
+	for name, opts := range map[string][]SqlOption{
+		"log":      nil,
+		"deferred": {WithoutStmtLog()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
+			assert.NoError(t, err)
+			defer func() { _ = db.Close() }()
+			conn := NewSqlConnFromDB(db, opts...)
+
+			// return errors to have the statements logged with deferred formatting as well
+			check := func(err error) {
+				t.Helper()
+				assert.ErrorIs(t, err, errMockedPlaceholder)
+				assert.Contains(t, logs.String(), "stmt: "+formatted+",")
+				logs.Reset()
+			}
+
+			var n int
+			mock.ExpectExec(query).WithArgs("{}", 7).WillReturnError(errMockedPlaceholder)
+			_, err = conn.Exec(query, "{}", 7)
+			check(err)
+
+			mock.ExpectQuery(query).WithArgs("{}", 7).WillReturnError(errMockedPlaceholder)
+			check(conn.QueryRow(&n, query, "{}", 7))
+
+			prep := mock.ExpectPrepare(query)
+			prep.ExpectExec().WithArgs("{}", 7).WillReturnError(errMockedPlaceholder)
+			prep.ExpectQuery().WithArgs("{}", 7).WillReturnError(errMockedPlaceholder)
+			stmt, err := conn.Prepare(query)
+			if assert.NoError(t, err) {
+				defer func() { _ = stmt.Close() }()
+				_, err = stmt.Exec("{}", 7)
+				check(err)
+				check(stmt.QueryRow(&n, "{}", 7))
+			}
+
+			assert.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
 }

@@ -120,6 +120,9 @@ func formatSQL(query string, args []any, render bool) (val string, err error) {
 					writeValue(&b, args[index])
 				}
 				i = j - 1
+			} else {
+				// not a placeholder, like the type cast in $1::jsonb
+				writeByte(ch)
 			}
 		case '\'', '"', '`':
 			writeByte(ch)
