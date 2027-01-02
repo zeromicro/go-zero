@@ -1,6 +1,7 @@
 package swagger
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -116,6 +117,59 @@ func TestParametersFromType_ExampleField(t *testing.T) {
 	queryParam := params[1]
 	assert.Equal(t, paramsInQuery, queryParam.In)
 	assert.EqualValues(t, int64(18), queryParam.SimpleSchema.Example, "form param example should be set")
+}
+
+func TestParametersFromType_PointerArrays(t *testing.T) {
+	stringType := apiSpec.PrimitiveType{RawName: "string"}
+	types := []struct {
+		name string
+		tp   apiSpec.Type
+		want string
+	}{
+		{
+			name: "pointer to array",
+			tp:   apiSpec.PointerType{Type: apiSpec.ArrayType{Value: stringType}},
+			want: `{"type":"string"}`,
+		},
+		{
+			name: "array of pointers",
+			tp:   apiSpec.ArrayType{Value: apiSpec.PointerType{Type: stringType}},
+			want: `{"type":"string"}`,
+		},
+		{
+			name: "array of array pointers",
+			tp:   apiSpec.ArrayType{Value: apiSpec.PointerType{Type: apiSpec.ArrayType{Value: stringType}}},
+			want: `{"type":"array","items":{"type":"string"}}`,
+		},
+	}
+	params := []struct {
+		in     string
+		method string
+		tag    string
+	}{
+		{in: paramsInHeader, method: http.MethodGet, tag: `header:"names"`},
+		{in: paramsInPath, method: http.MethodGet, tag: `path:"names"`},
+		{in: paramsInQuery, method: http.MethodGet, tag: `form:"names"`},
+		{in: paramsInForm, method: http.MethodPost, tag: `form:"names"`},
+	}
+
+	for _, tt := range types {
+		for _, param := range params {
+			t.Run(tt.name+" in "+param.in, func(t *testing.T) {
+				got := parametersFromType(testingContext(t), param.method, apiSpec.DefineStruct{
+					RawName: "Request",
+					Members: []apiSpec.Member{{Name: "Names", Type: tt.tp, Tag: param.tag}},
+				})
+				assert.Len(t, got, 1)
+				assert.Equal(t, param.in, got[0].In)
+				assert.Equal(t, swaggerTypeArray, got[0].Type)
+
+				items, err := json.Marshal(got[0].Items)
+				assert.NoError(t, err)
+				assert.JSONEq(t, tt.want, string(items))
+			})
+		}
+	}
 }
 
 func createTestStruct(name string, hasJson bool) apiSpec.DefineStruct {
