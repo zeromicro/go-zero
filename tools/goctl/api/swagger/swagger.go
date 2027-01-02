@@ -242,7 +242,7 @@ func isRequired(ctx Context, tags *apiSpec.Tags) bool {
 // isHeaderRequired returns false if the header has a default value or is optional,
 // including optional=X, where it only depends on another header.
 func isHeaderRequired(options []string) bool {
-	for _, option := range options {
+	for _, option := range headerOptions(options) {
 		key, val, _ := strings.Cut(option, "=")
 		switch strings.TrimSpace(key) {
 		case optionalFlag:
@@ -254,6 +254,36 @@ func isHeaderRequired(options []string) bool {
 		}
 	}
 	return true
+}
+
+// structtag splits at every comma. Restore the option boundaries used by
+// core/mapping.parseSegments so grouped and escaped commas stay in values.
+func headerOptions(parts []string) []string {
+	var options []string
+	var buf strings.Builder
+	var grouped, escaped bool
+	for _, ch := range strings.Join(parts, ",") {
+		switch {
+		case escaped:
+			escaped = false
+		case ch == '\\' && !grouped:
+			escaped = true
+			continue
+		case ch == '[' || ch == '(':
+			grouped = true
+		case ch == ']' || ch == ')':
+			grouped = false
+		case ch == ',' && !grouped:
+			options = append(options, buf.String())
+			buf.Reset()
+			continue
+		}
+		buf.WriteRune(ch)
+	}
+	if buf.Len() > 0 {
+		options = append(options, buf.String())
+	}
+	return options
 }
 
 func isOptional(_ Context, options []string) bool {
