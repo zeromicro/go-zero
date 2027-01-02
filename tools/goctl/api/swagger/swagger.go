@@ -305,8 +305,8 @@ func splitHeaderSegments(value string) []string {
 		}
 		buf.WriteRune(ch)
 	}
-	if buf.Len() > 0 {
-		options = append(options, strings.TrimSpace(buf.String()))
+	if last := strings.TrimSpace(buf.String()); last != "" {
+		options = append(options, last)
 	}
 	return options
 }
