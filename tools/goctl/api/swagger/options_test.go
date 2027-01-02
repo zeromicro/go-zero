@@ -1,6 +1,7 @@
 package swagger
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -166,6 +167,27 @@ func TestEnumsValueFromOptions(t *testing.T) {
 	}
 }
 
+func TestUint64Options(t *testing.T) {
+	ctx := testingContext(t)
+	tp := spec.PrimitiveType{RawName: "uint64"}
+	options := []string{"options=1|18446744073709551615", "default=18446744073709551615", "example=9223372036854775808"}
+	for _, typ := range []spec.Type{tp, spec.PointerType{RawName: "*uint64", Type: tp}} {
+		assert.Equal(t, []any{uint64(1), uint64(math.MaxUint64)}, enumsValueFromOptions(ctx, options, typ))
+		assert.Equal(t, uint64(math.MaxUint64), defValueFromOptions(ctx, options, typ))
+		assert.Equal(t, uint64(1<<63), exampleValueFromOptions(ctx, options, typ))
+	}
+}
+
+func TestInvalidIntegerOptions(t *testing.T) {
+	ctx := testingContext(t)
+	tp := spec.PrimitiveType{RawName: "uint64"}
+	assert.Equal(t, []any{"-1", "18446744073709551616"}, enumsValueFromOptions(ctx,
+		[]string{"options=-1|18446744073709551616"}, tp))
+	assert.Nil(t, defValueFromOptions(ctx, []string{"default=18446744073709551616"}, tp))
+	assert.Equal(t, []any{int64(-1), "9223372036854775808"}, enumsValueFromOptions(ctx,
+		[]string{"options=-1|9223372036854775808"}, spec.PrimitiveType{RawName: "int64"}))
+}
+
 func TestDefValueFromOptions(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -211,7 +233,7 @@ func TestExampleValueFromOptions(t *testing.T) {
 		{
 			name:     "Example value present",
 			options:  []string{"example=3.14"},
-			apiType:  spec.PrimitiveType{RawName: "float"},
+			apiType:  spec.PrimitiveType{RawName: "float64"},
 			expected: 3.14,
 		},
 		{
@@ -224,7 +246,7 @@ func TestExampleValueFromOptions(t *testing.T) {
 			name:     "Fallback to default value",
 			options:  []string{"default="},
 			apiType:  spec.PrimitiveType{RawName: "int"},
-			expected: int64(0),
+			expected: nil,
 		},
 		{
 			name:     "No example or default value",
@@ -236,7 +258,7 @@ func TestExampleValueFromOptions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			exampleValueFromOptions(testingContext(t), tt.options, tt.apiType)
+			assert.Equal(t, tt.expected, exampleValueFromOptions(testingContext(t), tt.options, tt.apiType))
 		})
 	}
 }

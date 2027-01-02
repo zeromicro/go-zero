@@ -65,7 +65,7 @@ func enumsValueFromOptions(ctx Context, options []string, apiType spec.Type) []a
 	if len(options) == 0 {
 		return []any{}
 	}
-	tp := sampleTypeFromGoType(ctx, apiType)
+	tp := optionType(ctx, apiType)
 	for _, option := range options {
 		if strings.HasPrefix(option, enumFlag) {
 			val := option[8:]
@@ -87,12 +87,12 @@ func enumsValueFromOptions(ctx Context, options []string, apiType spec.Type) []a
 }
 
 func defValueFromOptions(ctx Context, options []string, apiType spec.Type) any {
-	tp := sampleTypeFromGoType(ctx, apiType)
+	tp := optionType(ctx, apiType)
 	return valueFromOptions(ctx, options, defFlag, tp)
 }
 
 func exampleValueFromOptions(ctx Context, options []string, apiType spec.Type) any {
-	tp := sampleTypeFromGoType(ctx, apiType)
+	tp := optionType(ctx, apiType)
 	val := valueFromOptions(ctx, options, exampleFlag, tp)
 	if val != nil {
 		return val
@@ -112,22 +112,43 @@ func valueFromOptions(_ Context, options []string, key string, tp string) any {
 	return nil
 }
 
+// Swagger represents both signed and unsigned integers as "integer".
+const unsignedInteger = "unsigned"
+
+func optionType(ctx Context, apiType spec.Type) string {
+	if ptr, ok := apiType.(spec.PointerType); ok {
+		return optionType(ctx, ptr.Type)
+	}
+	if primitive, ok := apiType.(spec.PrimitiveType); ok {
+		switch primitive.RawName {
+		case "uint", "uint8", "uint16", "uint32", "uint64", "byte":
+			return unsignedInteger
+		}
+	}
+	return sampleTypeFromGoType(ctx, apiType)
+}
+
 func parseValue(s, tp string) any {
+	var (
+		val any
+		err error
+	)
 	switch tp {
+	case unsignedInteger:
+		val, err = strconv.ParseUint(s, 10, 64)
 	case swaggerTypeInteger:
-		val, _ := strconv.ParseInt(s, 10, 64)
-		return val
+		val, err = strconv.ParseInt(s, 10, 64)
 	case swaggerTypeBoolean:
-		val, _ := strconv.ParseBool(s)
-		return val
+		val, err = strconv.ParseBool(s)
 	case swaggerTypeNumber:
-		val, _ := strconv.ParseFloat(s, 64)
-		return val
-	case swaggerTypeArray:
-		return s
-	case swaggerTypeString:
+		val, err = strconv.ParseFloat(s, 64)
+	case swaggerTypeArray, swaggerTypeString:
 		return s
 	default:
 		return nil
 	}
+	if err != nil {
+		return nil
+	}
+	return val
 }
