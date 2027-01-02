@@ -120,6 +120,19 @@ func Set(t *testing.T, key, value string) {
 	})
 }
 
+// SetAndRestore is like Set, but the cleanup puts the previous value back instead of removing the key.
+func SetAndRestore(t *testing.T, key, value string) {
+	previous, existed := goctlEnv.Get(key)
+	goctlEnv.SetKV(key, value)
+	t.Cleanup(func() {
+		if existed {
+			goctlEnv.SetKV(key, previous)
+		} else {
+			goctlEnv.Remove(key)
+		}
+	})
+}
+
 func GetOr(key, def string) string {
 	return goctlEnv.GetStringOr(key, def)
 }

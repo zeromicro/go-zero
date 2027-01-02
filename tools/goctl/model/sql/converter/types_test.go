@@ -1,10 +1,13 @@
 package converter
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/zeromicro/ddl-parser/parser"
+	"github.com/zeromicro/go-zero/tools/goctl/pkg/env"
 )
 
 func TestConvertDataType(t *testing.T) {
@@ -105,5 +108,44 @@ func TestConvertStringDataType(t *testing.T) {
 			thirdPkg:  thirdPkg,
 			isPQArray: isPQArray,
 		})
+	}
+}
+
+func TestConvertDataTypeWithPartialTypesMap(t *testing.T) {
+	dir := t.TempDir()
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example\n"), 0o644))
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "goctl.yaml"), []byte(`model:
+  types_map:
+    decimal:
+      type: decimal.Decimal
+      null_type: decimal.NullDecimal
+      pkg: github.com/shopspring/decimal
+`), 0o644))
+	t.Chdir(dir)
+	// goctl.yaml is only read with experimental mappings on.
+	env.SetAndRestore(t, env.GoctlExperimental, env.ExperimentalOn)
+
+	tp, thirdPkg, _, err := ConvertStringDataType("decimal", false, false, true)
+	assert.NoError(t, err)
+	assert.Equal(t, "decimal.Decimal", tp)
+	assert.Equal(t, "github.com/shopspring/decimal", thirdPkg)
+
+	tp, _, _, err = ConvertStringDataType("numeric", false, false, true)
+	assert.NoError(t, err)
+	assert.Equal(t, "float64", tp)
+
+	tp, _, _, err = ConvertStringDataType("numeric", true, false, true)
+	assert.NoError(t, err)
+	assert.Equal(t, "sql.NullFloat64", tp)
+
+	// Types missing from the config fall back to the built-in mapping.
+	for dataType, name := range commonMysqlDataTypeMap {
+		if name == "decimal" {
+			continue
+		}
+
+		tp, _, err := ConvertDataType(dataType, false, false, true)
+		assert.NoError(t, err, name)
+		assert.Equal(t, commonMysqlDataTypeMapInt[dataType], tp, name)
 	}
 }
