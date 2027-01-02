@@ -46,7 +46,13 @@ export function genUrl(url: string, params: any) {
     const path: Array<string> = [];
     for (const key of Object.keys(params)) {
         if (!ps.find((k) => k === key)) {
-            path.push(`${key}=${params[key]}`);
+            const values = Array.isArray(params[key]) ? params[key] : [params[key]];
+            for (const value of values) {
+                // skip optional parameters that are not set
+                if (value !== undefined && value !== null) {
+                    path.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+                }
+            }
         }
     }
 
@@ -79,19 +85,17 @@ export async function request({
 }
 
 function api<T>(
-    method: Method = 'get',
+    method: Method,
     url: string,
-    req: any,
+    req?: any,
     config?: unknown
 ): Promise<T> {
-    if (url.match(/:/) || method.match(/get|delete/i)) {
-        url = genUrl(url, req.params || req.forms);
+    if (url.match(/:/) || method.match(/delete/i)) {
+        url = genUrl(url, req?.params || req?.forms);
     }
     method = method.toLocaleLowerCase() as Method;
 
     switch (method) {
-        case 'get':
-            return request({method: 'get', url, data: req, config});
         case 'delete':
             return request({method: 'delete', url, data: req, config});
         case 'put':
@@ -106,19 +110,20 @@ function api<T>(
 }
 
 export const webapi = {
-    get<T>(url: string, req: unknown, config?: unknown): Promise<T> {
-        return api<T>('get', url, req, config);
+    // a GET request can't have a body, so it only takes query parameters and headers
+    get<T>(url: string, params?: unknown, headers?: unknown): Promise<T> {
+        return request({method: 'get', url: genUrl(url, params), config: {headers}});
     },
-    delete<T>(url: string, req: unknown, config?: unknown): Promise<T> {
+    delete<T>(url: string, req?: unknown, config?: unknown): Promise<T> {
         return api<T>('delete', url, req, config);
     },
-    put<T>(url: string, req: unknown, config?: unknown): Promise<T> {
+    put<T>(url: string, req?: unknown, config?: unknown): Promise<T> {
         return api<T>('put', url, req, config);
     },
-    post<T>(url: string, req: unknown, config?: unknown): Promise<T> {
+    post<T>(url: string, req?: unknown, config?: unknown): Promise<T> {
         return api<T>('post', url, req, config);
     },
-    patch<T>(url: string, req: unknown, config?: unknown): Promise<T> {
+    patch<T>(url: string, req?: unknown, config?: unknown): Promise<T> {
         return api<T>('patch', url, req, config);
     }
 };
